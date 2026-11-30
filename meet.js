@@ -198,7 +198,7 @@
     try { localStream = await navigator.mediaDevices.getUserMedia({ audio, video }); }
     catch (e) {
       try { localStream = await navigator.mediaDevices.getUserMedia({ audio }); }
-      catch (e2) { localStream = new MediaStream(); toast(t('noMedia'), 4000); }
+      catch (e2) { localStream = new MediaStream(); toast(t('micBusy'), 7000); }
     }
     micTrack = localStream.getAudioTracks()[0] || null;
     camTrack = localStream.getVideoTracks()[0] || null;
@@ -1421,6 +1421,16 @@
       });
     } catch (e) {}
   }
+  // মাইকে একদম শব্দ না এলে (অন্য অ্যাপ মাইক দখল করে রাখলে) — পরিষ্কার করে জানানো
+  let zeroSec = 0, micWarnAt = 0;
+  setInterval(() => {
+    const l = levels.get('me');
+    if (!inCall || !l || !micTrack || !micTrack.enabled) { zeroSec = 0; return; }
+    const buf = new Float32Array(l.an.fftSize); l.an.getFloatTimeDomainData(buf);
+    let peak = 0; for (const x of buf) peak = Math.max(peak, Math.abs(x));
+    zeroSec = peak < 0.0008 ? zeroSec + 1 : 0;
+    if (zeroSec >= 10 && Date.now() - micWarnAt > 60000) { micWarnAt = Date.now(); toast(t('micBusy'), 8000); }
+  }, 1000);
   let wake = null;
   async function keepAwake() { try { wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && inCall) keepAwake(); });
