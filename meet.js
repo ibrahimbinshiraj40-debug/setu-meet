@@ -1453,6 +1453,7 @@
     }
     if (isHost()) items.unshift(['shield', 'shield', t('hostControls'), () => openSide('people')]);
     if (isHost()) items.push(['ai', 'ai', t('aiTitle') + (SetuAI.hasKey() ? ' ✓' : ''), openAIModal]);
+    if (window.SetuNative && SetuNative.setRoute) items.push(['vol', 'headset', t('outTitle') + ': ' + t('out_' + (outRoute === 'auto' ? 'auto' : outRoute)), openRoute]);
     items.push(['diag', 'cc', t('dgTitle'), openDiag]);
     items.push(['globe', 'globe', t('changeLang') + ' · ' + langInfo(myLang).name, openLangModal]);
     items.push(['link', 'copy', t('copy'), copyLink]);
@@ -1497,6 +1498,19 @@
     toast(k ? t('aiSaved') : t('aiRemoved'));
   };
 
+  // ================= শব্দ কোথায় বাজবে (অ্যাপে) =================
+  let outRoute = localStorage.getItem('setu_route') || 'auto', outActual = '';
+  window.__setuRoute = (r, actual) => { outActual = actual; renderDiag(); };
+  function setRoute(r) { outRoute = r; localStorage.setItem('setu_route', r); try { SetuNative.setRoute(r); } catch (e) {} toast(t('outTitle') + ': ' + t('out_' + r)); }
+  if (window.SetuNative && SetuNative.setRoute) try { SetuNative.setRoute(outRoute); } catch (e) {}
+  function openRoute() {
+    const pop = $('#morePop');
+    const opts = ['speaker', 'earpiece', 'bt', 'auto'];
+    pop.innerHTML = opts.map((r) => `<button data-r="${r}" class="${outRoute === r ? 'on' : ''}">${icon(r === 'speaker' ? 'vol' : r === 'bt' ? 'headset' : r === 'earpiece' ? 'phone' : 'ai')}<span>${esc(t('out_' + r))}</span><span class="chk"></span></button>`).join('');
+    pop.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; pop.classList.add('hidden'); setRoute(b.dataset.r); };
+    setTimeout(() => pop.classList.remove('hidden'), 0);
+  }
+
   // ================= সংযোগ ও শব্দ পরীক্ষা =================
   let diagOpen = false;
   function lvl(id) {
@@ -1519,7 +1533,7 @@
         + `<span class="st ${st[0]}">${esc(st[1])}</span>${bar(p.mic ? lvl(id) : 0)}${p.mic ? '' : '<small>' + esc(t('dgTheirMicOff')) + '</small>'}</div>`;
     });
     $('#diagList').innerHTML = h;
-    $('#diagAi').textContent = t('dgAi') + ': ' + aiMode;
+    $('#diagAi').textContent = t('dgAi') + ': ' + aiMode + (outActual ? '  ·  ' + t('outTitle') + ': ' + t('out_' + (outActual === 'wired' ? 'wired' : outActual)) : '');
   }
   setInterval(renderDiag, 400);
   function openDiag() { diagOpen = true; $('#diagModal').classList.remove('hidden'); $('#diagOut').textContent = ''; renderDiag(); }
