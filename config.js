@@ -11,9 +11,9 @@ const SETU_ICE = [
   { urls: ['turn:freeturn.net:3478', 'turns:freeturn.tel:5349'], username: 'free', credential: 'free' }
 ];
 
-// মিটিংয়ের মেসেজ আদান-প্রদানের ফ্রি পাবলিক সংযোগ (দুটো একসাথে — একটা বন্ধ থাকলেও অন্যটা চলবে)
+// মিটিংয়ের মেসেজ আদান-প্রদানের ফ্রি পাবলিক সংযোগ (তিনটা একসাথে — একটা-দুটো বন্ধ থাকলেও বাকিটা চলবে)
 // সব মেসেজ মিটিং-কোড দিয়ে তালা (AES) মারা থাকে — লিংক ছাড়া কেউ পড়তে পারবে না
-const SETU_BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const SETU_BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
 
 // এই পেজ কোন ঠিকানা থেকে চলছে — অ্যাপের ভেতরে হলে উপরের পাবলিক ঠিকানা
 function setuBase() {

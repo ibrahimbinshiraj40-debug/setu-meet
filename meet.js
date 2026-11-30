@@ -254,6 +254,8 @@
     socket.on('kicked', (d) => { kickedOut = true; showEnd(d && d.ban ? t('banned') : t('kicked'), !(d && d.ban)); });
     socket.on('force', onForce);
     socket.on('stt-result', onSttResult);
+    socket.on('typing', onTyping);
+    socket.on('ended', () => showEnd(t('linkExpired'), false));
     socket.on('settings', onSettings);
     socket.on('lobby', (l) => { lobby = l || []; renderPeople(); renderKnocks(); });
     socket.on('knock', (k) => { if (isHost()) { beep(740); setTimeout(() => beep(990), 180); } });
@@ -644,18 +646,23 @@
       try { aiL.set(id, new SetuAI.Listener(actx, st, (b64) => aiHeard(id, b64))); } catch (e) {}
     });
   }
-  async function aiHeard(id, b64) {
+  // প্রত্যেক বক্তার টুকরোগুলো একসাথে লেখা হয়, কিন্তু পাঠানো হয় বলার ক্রমেই
+  const aiChain = new Map();
+  function aiHeard(id, b64) {
     const who = id === 'me' ? me : parts.get(id);
     if (!who || (id !== 'me' && !who.mic) || (id === 'me' && !(micTrack && micTrack.enabled))) return;
     const lang = id === 'me' ? myLang : who.lang;
-    let text = '';
-    try { text = await SetuAI.stt(b64, lang); }
-    catch (e) {
+    const job = SetuAI.stt(b64, lang).catch((e) => {
       const m = String(e.message || e);
       if (m === 'limit' && SetuAI.limitHit()) toast(t('aiLimit'), 5000);
       if (m === 'badkey' && SetuAI.limitHit()) toast(t('aiBadKey'), 6000);
-      return;
-    }
+      return '';
+    });
+    const chain = (aiChain.get(id) || Promise.resolve()).then(() => job).then((text) => aiEmit(id, who, text));
+    aiChain.set(id, chain);
+  }
+  function aiEmit(id, who, text) {
+    text = String(text || '').trim();
     if (!text) return;
     if (id === 'me') {
       if (recentHeard.some((x) => SetuAI.similar(x, text))) return; // স্পিকারের প্রতিধ্বনি
@@ -906,11 +913,15 @@
 
   // ---------- অনুবাদ করা কথা ভয়েসে বলা ----------
   const queue = [];
-  let speaking = false;
+  let speaking = false, curAudio = null;
+  const ttsUrl = (code, q) => 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=' + encodeURIComponent(code) + '&total=1&idx=0&textlen=' + q.length + '&q=' + encodeURIComponent(q);
   function speak(d) {
     const L = langInfo(myLang);
-    queue.push({ text: d.text, gender: d.gender, from: d.from, sr: L.sr });
-    while (queue.length > 4) queue.shift();
+    const parts = splitText(d.text, 180);
+    // আগেভাগেই কণ্ঠ ডাউনলোড শুরু — বাজানোর সময় দেরি হয় না
+    const audios = parts.map((q) => { const a = new Audio(); a.preload = 'auto'; a.src = ttsUrl(L.code, q); try { a.load(); } catch (e) {} return a; });
+    queue.push({ text: d.text, gender: d.gender, from: d.from, sr: L.sr, parts, audios });
+    while (queue.length > 14) queue.shift();
     if (!speaking) nextSpeak();
   }
   function duck(from, on) {
@@ -947,18 +958,19 @@
     const guard = setTimeout(finish, 25000);
     const L = langInfo(myLang);
     const fallback = () => { if (!done) speakLocal(it, finish); };
-    // ১) Google-এর ফ্রি কণ্ঠ (সব ফোনে বাংলাসহ সব ভাষা)
-    const parts = splitText(it.text, 180);
+    // ১) Google-এর ফ্রি কণ্ঠ (সব ফোনে বাংলাসহ সব ভাষা) — আগেই ডাউনলোড হয়ে আছে
+    const parts = it.parts || splitText(it.text, 180);
+    const audios = it.audios || parts.map((q) => { const a = new Audio(); a.src = ttsUrl(L.code, q); return a; });
     let k = 0;
     const playPart = () => {
       if (done) return;
-      if (k >= parts.length) return finish();
-      const q = parts[k++];
-      ttsAudio.onended = playPart;
-      ttsAudio.onerror = () => (k === 1 ? fallback() : playPart());
-      ttsAudio.src = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=' + encodeURIComponent(L.code) + '&total=1&idx=0&textlen=' + q.length + '&q=' + encodeURIComponent(q);
-      try { ttsAudio.playbackRate = 1.1; } catch (e) {}
-      ttsAudio.play().catch(() => (k === 1 ? fallback() : playPart()));
+      if (k >= audios.length) return finish();
+      const a = audios[k++];
+      curAudio = a;
+      a.onended = playPart;
+      a.onerror = () => (k === 1 ? fallback() : playPart());
+      try { a.playbackRate = 1.15; } catch (e) {}
+      a.play().catch(() => (k === 1 ? fallback() : playPart()));
     };
     playPart();
   }
@@ -1000,18 +1012,37 @@
     ta.value = ''; autoGrow();
   }
   async function onChat(m) { if (socket && m.from !== socket.id) await ensureTr(m); addMsg(m); }
+  // ---------- চ্যাট: ছবি, এক জনের পরপর মেসেজ একসাথে, "পাঠানো হয়েছে" টিক, কেউ লিখছে… ----------
+  let lastFrom = null, lastAt = 0;
+  const nearBottom = () => { const b = $('#sideBody'); return b.scrollHeight - b.scrollTop - b.clientHeight < 120; };
+  function toBottom(force) {
+    const b = $('#sideBody');
+    if (force || nearBottom()) { b.scrollTo({ top: b.scrollHeight, behavior: 'smooth' }); $('#newPill').classList.add('hidden'); }
+    else $('#newPill').classList.remove('hidden');
+  }
   function addMsg(m) {
-    if (shownMsg.has(m.id)) return;
+    const mine = socket && m.from === socket.id;
+    if (shownMsg.has(m.id)) {
+      if (mine) { const old = document.querySelector('.msg[data-id="' + CSS.escape(m.id) + '"]'); if (old) old.classList.add('sent'); }
+      return;
+    }
     shownMsg.add(m.id);
     $('#emptyChat') && $('#emptyChat').remove();
-    const mine = socket && m.from === socket.id;
     const translated = !mine && langInfo(m.srcLang).code.split('-')[0] !== myLang.split('-')[0] && m.original !== m.text;
+    const grouped = lastFrom === m.from + (m.voice ? 'v' : '') && m.time - lastAt < 120000;
+    lastFrom = m.from + (m.voice ? 'v' : ''); lastAt = m.time;
+    const p = mine ? null : parts.get(m.from);
     const el = document.createElement('div');
-    el.className = 'msg' + (mine ? ' mine' : '') + (m.voice ? ' voice' : '');
+    el.dataset.id = m.id;
+    el.className = 'msg' + (mine ? ' mine' : '') + (m.voice ? ' voice' : '') + (grouped ? ' grouped' : '');
     const tm = new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    el.innerHTML = `<div class="who">${mine ? '' : '<b>' + esc(m.name) + '</b>'}<span class="tm">${tm}${m.voice ? ' · ' + esc(t('spoke')) : ''}</span></div>`
-      + `<div class="bub">${esc(m.text)}<span class="og hidden">${esc(m.original)}</span></div>`
-      + (translated ? `<div class="meta"><span>${esc(t('translated'))} · ${esc(langInfo(m.srcLang).name)}</span><button>${esc(t('showOriginal'))}</button></div>` : '');
+    el.innerHTML = (mine ? '' : `<div class="mav av">${avInner(m.name, p && p.photo)}</div>`)
+      + `<div class="mcol">`
+      + (grouped ? '' : `<div class="who">${mine ? '' : '<b>' + esc(m.name) + '</b>'}${m.voice ? '<span class="vtag">' + icon('mic') + esc(t('spoke')) + '</span>' : ''}</div>`)
+      + `<div class="bub"><span class="tx">${esc(m.text)}</span><span class="og hidden">${esc(m.original)}</span>`
+      + `<span class="mt">${tm}${mine ? '<i class="tick">' + icon('check') + '</i>' : ''}</span></div>`
+      + (translated ? `<div class="meta"><span class="tchip">${icon('globe')}${esc(langInfo(m.srcLang).name)} → ${esc(langInfo(myLang).name)}</span><button>${esc(t('showOriginal'))}</button></div>` : '')
+      + `</div>`;
     if (translated) {
       const btn = el.querySelector('.meta button');
       btn.onclick = () => {
@@ -1020,20 +1051,44 @@
         btn.textContent = og.classList.contains('hidden') ? t('showOriginal') : t('hideOriginal');
       };
     }
-    const box = $('#msgs');
-    box.appendChild(el);
-    $('#sideBody').scrollTop = 1e9;
+    $('#msgs').appendChild(el);
+    hideTyping(m.from);
+    toBottom(mine);
     if (!mine && sideMode !== 'chat') { unread++; renderBar(); beep(520); }
   }
   function addSys(s) {
     const el = document.createElement('div'); el.className = 'sys'; el.textContent = s;
     $('#msgs').appendChild(el);
-    $('#sideBody').scrollTop = 1e9;
+    lastFrom = null;
+    toBottom(false);
   }
+  // কেউ লিখছে…
+  const typers = new Map();
+  function renderTyping() {
+    const names = [...typers.values()].map((x) => x.name);
+    const el = $('#typing');
+    if (!names.length) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    el.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>' + esc(names.slice(0, 2).join(', ')) + (names.length > 2 ? ' +' + (names.length - 2) : '') + ' ' + esc(t('typing'));
+  }
+  function hideTyping(id) { const x = typers.get(id); if (x) { clearTimeout(x.t); typers.delete(id); renderTyping(); } }
+  function onTyping(d) {
+    if (!d || !d.from || (socket && d.from === socket.id)) return;
+    const old = typers.get(d.from); if (old) clearTimeout(old.t);
+    typers.set(d.from, { name: d.name, t: setTimeout(() => hideTyping(d.from), 3500) });
+    renderTyping();
+  }
+  let lastTypingSent = 0;
   const autoGrow = () => { const ta = $('#msgIn'); ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; };
-  $('#msgIn').oninput = autoGrow;
+  $('#msgIn').oninput = () => {
+    autoGrow();
+    $('#sendBtn').classList.toggle('ready', !!$('#msgIn').value.trim());
+    if (socket && $('#msgIn').value.trim() && Date.now() - lastTypingSent > 2500) { lastTypingSent = Date.now(); socket.emit('typing', 1); }
+  };
   $('#msgIn').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && window.innerWidth > 860) { e.preventDefault(); sendChat(); } };
-  $('#sendBtn').onclick = sendChat;
+  $('#sendBtn').onclick = () => { sendChat(); $('#sendBtn').classList.remove('ready'); $('#msgIn').focus(); };
+  $('#newPill').onclick = () => toBottom(true);
+  $('#sideBody').addEventListener('scroll', () => { if (nearBottom()) $('#newPill').classList.add('hidden'); });
 
   // বলে লেখা (চ্যাটে ভয়েস টাইপিং)
   // AI চালু থাকলে: নিজের মাইকের শব্দ রেকর্ড → AI লেখে (কলের সাথে মাইক নিয়ে টানাটানি নেই)
@@ -1073,7 +1128,7 @@
         toast(m === 'limit' ? t('aiLimit') : m === 'badkey' ? t('aiBadKey') : t('dictFail'), 4000);
       }
       dictUI('idle');
-    }, { endMs: 1300, maxMs: 30000, minLevel: 0.01 });
+    }, { endMs: 1300, maxMs: 30000, chunkMs: 999999, minLevel: 0.01 });
     // ৮ সেকেন্ডে কিছু না বললে বন্ধ
     setTimeout(() => { if (dictL && !dictL.active && !got) { dictStop(); dictUI('idle'); toast(t('noVoiceHeard')); } }, 8000);
   }
@@ -1245,7 +1300,7 @@
       items.push(['hand', 'hand', me && me.hand ? t('lowerHand') : t('hand'), toggleHand]);
       items.push(['rec', 'rec', recorder ? t('stopRecord') : t('record'), toggleRecord]);
       items.push(['cc', 'cc', t('captions'), () => { set.captions = !set.captions; if (!set.captions) $('#caps').innerHTML = ''; }, set.captions]);
-      items.push(['ear', 'ear', t('original'), () => { set.original = !set.original; if (set.original) { queue.length = 0; try { ttsAudio.pause(); speechSynthesis.cancel(); } catch (e) {} } }, set.original]);
+      items.push(['ear', 'ear', t('original'), () => { set.original = !set.original; if (set.original) { queue.length = 0; try { curAudio && curAudio.pause(); speechSynthesis.cancel(); } catch (e) {} } }, set.original]);
       items.push(['headset', 'headset', t('headphones'), () => { set.headphones = !set.headphones; }, set.headphones]);
       items.push(['people', 'people', t('people'), () => openSide('people')]);
       items.push(['back', 'chat', t('backToChat'), leaveCall]);

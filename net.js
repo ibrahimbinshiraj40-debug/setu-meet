@@ -24,7 +24,7 @@
     brokers.forEach((url) => {
       let c;
       try {
-        c = mqtt.connect(url, { clientId: 'sm' + rid(8), keepalive: 20, reconnectPeriod: 2500, connectTimeout: 8000, clean: true, will: willMsg });
+        c = mqtt.connect(url, { clientId: 'sm' + rid(8), keepalive: 15, reconnectPeriod: 1500, connectTimeout: 7000, clean: true, will: willMsg });
       } catch (e) { return; }
       this.clients.push(c);
       c.on('connect', () => {
@@ -45,10 +45,11 @@
     const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, enc.encode(JSON.stringify(obj)));
     return b64(iv) + '.' + b64(ct);
   };
-  Bus.prototype.pub = async function (t, obj) {
+  Bus.prototype.pub = async function (t, obj, opt) {
     obj.mid = obj.mid || rid(6);
     const payload = await this._pack(obj);
-    this.clients.forEach((c) => { if (c.connected) c.publish(this.base + '/' + t, payload, { qos: 0 }); });
+    const o = { qos: opt && opt.retain ? 1 : 0, retain: !!(opt && opt.retain) };
+    this.clients.forEach((c) => { if (c.connected) c.publish(this.base + '/' + t, payload, o); });
   };
   Bus.prototype._recv = async function (topic, payload) {
     try {
@@ -223,6 +224,9 @@
           .catch((e) => this.send(from, 'stt-result', { sid: d.sid, error: String(e && e.message || e) }));
         return;
       }
+      case 'typing':
+        if (me) this.all('typing', { from, name: me.name }, from);
+        return;
       case 'react':
         if (me && ['like', 'love', 'clap', 'laugh', 'wow', 'sad', 'party'].includes(d)) this.all('react', { from, name: me.name, type: d });
         return;
@@ -323,6 +327,7 @@
   };
   GuestSock.prototype._onBus = function (topic, m) {
     if (topic === 'a') {
+      if (m.t === 'ended') { this.closed = true; clearInterval(this.timer); this._fire('ended'); return; }
       if (m.t === 'hostgone') this._lost();
       if (m.t === 'hoststart') this._probe();
       return;
@@ -352,5 +357,16 @@
     this.bus.pub('h', { t: 'bye', from: this.id }).finally(() => setTimeout(() => this.bus.end(), 300));
   };
 
-  window.SetuNet = { connect: (room, asHost) => (asHost ? new HostSock(room) : new GuestSock(room)) };
+  // পুরনো লিংক বাতিল: ওই মিটিংয়ে "শেষ" চিহ্ন রেখে আসে (যে-ই পরে ঢুকুক, দেখবে মেয়াদ শেষ)
+  function endRoom(room) {
+    return new Promise((res) => {
+      const bus = new Bus(room, 'x' + rid(4), null);
+      let done = false;
+      const fin = () => { if (done) return; done = true; setTimeout(() => { bus.end(); res(); }, 900); };
+      bus.start().then(() => bus.onReady(() => bus.pub('a', { t: 'ended' }, { retain: true }).then(fin)));
+      setTimeout(fin, 6000);
+    });
+  }
+
+  window.SetuNet = { connect: (room, asHost) => (asHost ? new HostSock(room) : new GuestSock(room)), endRoom };
 })();

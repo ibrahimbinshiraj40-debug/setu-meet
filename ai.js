@@ -77,7 +77,8 @@
     const ratio = ctx.sampleRate / RATE;
     let floor = 0.008, speaking = false, silentMs = 0, speechMs = 0;
     let pre = [], cur = [];
-    const PRE_MS = 300, END_MS = opts.endMs || 800, MAX_MS = opts.maxMs || 12000;
+    // কথা থামার ০.৫৫ সেকেন্ড পরেই পাঠায়; লম্বা কথা ছোট ছোট টুকরোয় (দম নেওয়ার ফাঁকে) কেটে সাথে সাথে পাঠায়
+    const PRE_MS = 250, END_MS = opts.endMs || 550, MAX_MS = opts.maxMs || 8000, CHUNK_MS = opts.chunkMs || 2600;
     this.active = false;
     this.paused = false;
     proc.onaudioprocess = (e) => {
@@ -98,7 +99,8 @@
         cur.push(out);
         speechMs += ms;
         if (loud) silentMs = 0; else silentMs += ms;
-        if (silentMs >= END_MS || speechMs >= MAX_MS) finish(true);
+        if (silentMs >= END_MS) finish(true);
+        else if (speechMs >= MAX_MS || (speechMs >= CHUNK_MS && silentMs >= 200)) cut();
       }
     };
     const finish = (send) => {
@@ -108,6 +110,15 @@
       let n = 0; chunks.forEach((c) => (n += c.length));
       const all = new Float32Array(n); let o = 0; chunks.forEach((c) => { all.set(c, o); o += c.length; });
       onUtterance(wavB64(all, RATE), speechMs);
+    };
+    // কথা চলতেই থাকলে: এ পর্যন্ত যা বলেছে পাঠিয়ে দেয়, শোনা চালু থাকে
+    const cut = () => {
+      const chunks = cur; cur = [];
+      const dur = speechMs; speechMs = 0; silentMs = 0;
+      if (dur < 350) return;
+      let n = 0; chunks.forEach((c) => (n += c.length));
+      const all = new Float32Array(n); let o = 0; chunks.forEach((c) => { all.set(c, o); o += c.length; });
+      onUtterance(wavB64(all, RATE), dur, true);
     };
     this.flush = () => { if (speaking) finish(true); };
     this.stop = () => { try { proc.disconnect(); src.disconnect(); mute.disconnect(); } catch (e) {} proc.onaudioprocess = null; };

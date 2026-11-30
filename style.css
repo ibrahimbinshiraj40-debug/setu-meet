@@ -386,3 +386,93 @@ body{background:radial-gradient(1200px 600px at 10% -10%,#1d3b6e55,transparent 6
 @media (max-width:860px){.bar .mid .cb{width:46px;height:46px}.bar .mid .cb.end{width:60px}}
 .modal .linkbtn{display:inline-flex}
 .alone{top:62px!important}
+
+/* =====================================================================
+   প্রফেশনাল থিম v3 — Midnight Indigo (নতুন রং, পরিষ্কার, সংযত)
+   ===================================================================== */
+:root{
+  --bg:#08090d;--bg2:#0f1117;--card:#141720;--card2:#1b1f2a;--line:#262b38;
+  --tx:#f3f4f8;--mut:#9aa1b4;
+  --acc:#6366f1;--acc2:#8b5cf6;--hi:#a5b4fc;
+  --grad:linear-gradient(135deg,#6366f1 0%,#8b5cf6 100%);
+  --ring:linear-gradient(135deg,#818cf8,#a78bfa 55%,#c084fc);
+  --glass:rgba(20,23,32,.78);
+}
+body{background:radial-gradient(1100px 620px at 0% -15%,#1e1b4b66,transparent 60%),radial-gradient(900px 520px at 110% 115%,#312e8155,transparent 60%),var(--bg)}
+.room{background:radial-gradient(900px 520px at 50% -25%,#1e1b4b55,transparent 70%),#07080c}
+.hero h1{background:linear-gradient(90deg,#fff 10%,#c7d2fe 55%,#ddd6fe);-webkit-background-clip:text;background-clip:text}
+.art .core{background:radial-gradient(circle at 35% 30%,#a5b4fc,#6366f1 55%,#1e1b4b);box-shadow:0 0 90px #6366f166}
+.art .bub small,.tile .nm .lg,.linkbtn{color:var(--hi)}
+.btn.pri{background:var(--grad);box-shadow:0 10px 28px #6366f155,inset 0 1px 0 #ffffff2e;letter-spacing:.2px}
+.btn.pri:hover{filter:brightness(1.08)}
+.field:focus,.compose textarea:focus{border-color:#818cf8;box-shadow:0 0 0 3px #6366f133}
+.lang-card.sel{background:linear-gradient(135deg,#6366f133,#8b5cf622);border-color:#818cf8;box-shadow:0 0 0 3px #6366f133,0 8px 22px #6366f133}
+.mode:hover,.mode:active{border-color:#818cf8;box-shadow:0 10px 28px #6366f133}
+.mode .mi{background:var(--grad);box-shadow:0 8px 20px #6366f155}
+.panel::before{background:linear-gradient(135deg,#818cf899,transparent 40%,transparent 60%,#a78bfa88)}
+.feat .dot{background:linear-gradient(135deg,#6366f122,#8b5cf622);border-color:#818cf833;color:#a5b4fc}
+.av{background:var(--ring);box-shadow:0 0 0 5px #ffffff0c,0 12px 30px #6366f155}
+.tile{background:linear-gradient(160deg,#171a24,#0f1118);border:1px solid #ffffff0f}
+.tile.speaking{box-shadow:0 0 0 3px #a5b4fc,0 0 30px #818cf877}
+@keyframes talk{0%,100%{box-shadow:0 0 0 6px #a5b4fc33,0 0 0 0 #a5b4fc55}50%{box-shadow:0 0 0 10px #a5b4fc44,0 0 0 24px #a5b4fc10}}
+.tile .trn{background:var(--grad);color:#fff}
+.cb{background:#ffffff10;border:1px solid #ffffff12;color:#e5e7eb}
+.cb:hover{background:#ffffff1c}
+.cb.on{background:linear-gradient(135deg,#c7d2fe,#ddd6fe);color:#1e1b4b}
+.cb.off,.cb.end{background:linear-gradient(135deg,#f43f5e,#e11d48);box-shadow:0 6px 18px #e11d4866}
+.cb.flat.on{background:#6366f126;color:#c7d2fe}
+.cb .cnt{background:var(--grad)}
+.bar .mid{background:rgba(15,17,23,.86);border:1px solid #ffffff14;box-shadow:0 16px 40px #000c,inset 0 1px 0 #ffffff0d}
+.callhead span{color:#c7d2fe}
+.callhead i{background:var(--grad);color:#fff}
+#chCount{color:#c7d2fe!important}
+.cap{border-left-color:#818cf8}
+.cap b{color:#c7d2fe}
+.pop.menu button .ic{color:#a5b4fc}
+.pop.menu button.on .chk{background:var(--acc)}
+.hostbox{background:linear-gradient(135deg,#6366f114,#8b5cf60f);border-color:#818cf833}
+.hostbox h4{color:#c7d2fe}
+.tag{background:var(--grad)}
+.spin{border-top-color:#a5b4fc;box-shadow:0 0 30px #6366f133}
+.compose .cb.busy{background:var(--grad)}
+.req{background:#f59e0b18}
+
+/* ---------- চ্যাট v3 ---------- */
+.side{position:relative}
+.msgs{gap:2px;padding-top:6px}
+.msg{display:flex;gap:8px;align-items:flex-end;max-width:88%;margin-top:10px}
+.msg.grouped{margin-top:2px}
+.msg.mine{flex-direction:row-reverse}
+.msg .mav{width:30px;min-width:30px;font-size:13px;box-shadow:none}
+.msg.grouped .mav{visibility:hidden}
+.msg .mcol{display:flex;flex-direction:column;min-width:0}
+.msg.mine .mcol{align-items:flex-end}
+.msg .who{margin:0 10px 3px;font-size:12px}
+.msg .who b{color:#c7d2fe;font-weight:600}
+.msg .vtag{display:inline-flex;align-items:center;gap:3px;color:var(--mut)}
+.msg .vtag .ic{width:12px;height:12px}
+.msg .bub{position:relative;padding:8px 12px 18px;border-radius:18px 18px 18px 6px;background:#1b1f2a;border:1px solid #ffffff0d;box-shadow:0 2px 8px #0004;min-width:72px;line-height:1.45}
+.msg.grouped .bub{border-radius:18px 18px 18px 6px}
+.msg.mine .bub{background:var(--grad);border:0;border-radius:18px 18px 6px 18px;box-shadow:0 6px 18px #6366f140;color:#fff}
+.msg .bub .mt{position:absolute;right:10px;bottom:4px;font-size:10px;opacity:.6;display:flex;align-items:center;gap:2px}
+.msg .bub .tick .ic{width:13px;height:13px}
+.msg.mine:not(.sent) .tick{opacity:.35}
+.msg.mine.sent .tick{color:#e0e7ff}
+.msg.voice .bub{background:#1b1f2a;border:1px dashed #818cf855}
+.msg .meta{margin:3px 8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.msg .tchip{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--mut);background:#ffffff08;border:1px solid #ffffff0d;padding:1px 8px;border-radius:999px}
+.msg .tchip .ic{width:11px;height:11px}
+.msg .meta button{color:#a5b4fc}
+.typing{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);padding:4px 16px 0}
+.typing .dots{display:inline-flex;gap:3px}
+.typing .dots i{width:5px;height:5px;border-radius:50%;background:#a5b4fc;animation:tdot 1s infinite}
+.typing .dots i:nth-child(2){animation-delay:.15s}.typing .dots i:nth-child(3){animation-delay:.3s}
+@keyframes tdot{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
+.newpill{position:absolute;left:50%;transform:translateX(-50%);bottom:84px;z-index:4;background:var(--grad);color:#fff;font-size:12px;font-weight:600;padding:7px 14px;border-radius:999px;box-shadow:0 8px 22px #6366f166}
+.compose{gap:8px;padding:10px 12px 12px;background:#0d0f15e6}
+.compose textarea{border-radius:22px;padding:11px 16px;background:#151821;border:1px solid #ffffff14}
+.compose .cb.sendb{background:#ffffff14;color:#9aa1b4;transition:background .15s,color .15s,transform .1s}
+.compose .cb.sendb.ready{background:var(--grad);color:#fff;box-shadow:0 6px 16px #6366f166}
+.empty{color:var(--mut);padding:40px 16px}
+.sys{background:#ffffff08;border:1px solid #ffffff0d;color:#b4bbcc;margin:8px auto}
+@media (max-width:860px){.side{position:absolute}.topbar .logo{font-size:18px}}

@@ -73,6 +73,8 @@
   </div>
 </div>
 <script src="config.js"></script>
+<script src="mqtt.min.js"></script>
+<script src="net.js"></script>
 <script src="langs.js"></script>
 <script src="common.js"></script>
 <script src="ai.js"></script>
@@ -96,10 +98,15 @@
   sel.onchange = () => { localStorage.setItem('setu_lang', sel.value); loadLang(sel.value); };
 
   const rnd = (n) => Array.from({ length: n }, () => 'abcdefghijkmnopqrstuvwxyz'[Math.floor(Math.random() * 25)]).join('');
-  let link = '', id = '';
+  let link = '', id = '', ending = Promise.resolve();
 
   $('#newBtn').onclick = () => {
     id = rnd(3) + '-' + rnd(4) + '-' + rnd(3);
+    // নতুন লিংক বানালে আগের সব লিংকের মেয়াদ শেষ
+    let old = [];
+    try { old = JSON.parse(localStorage.getItem('setu_myrooms') || '[]'); } catch (e) {}
+    ending = Promise.all(old.filter((r) => r !== id).map((r) => { localStorage.removeItem('setu_hk_' + r); return SetuNet.endRoom(r).catch(() => {}); }));
+    localStorage.setItem('setu_myrooms', JSON.stringify([id]));
     // হোস্ট চাবি — এই ফোন/কম্পিউটার থেকে ঢুকলে আপনিই হোস্ট
     localStorage.setItem('setu_hk_' + id, Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(16).padStart(2, '0')).join(''));
     link = setuMeetLink(id);
@@ -113,7 +120,11 @@
     if (navigator.share) { try { await navigator.share({ title: 'Setu Meet', text: t('shareText'), url: link }); } catch (e) {} }
     else if (await copyText(link)) toast(t('copied'));
   };
-  $('#goBtn').onclick = () => { location.href = 'm.html?r=' + id; };
+  $('#goBtn').onclick = async () => {
+    $('#goBtn').disabled = true;
+    await Promise.race([ending, new Promise((r) => setTimeout(r, 2500))]);
+    location.href = 'm.html?r=' + id;
+  };
 
   const go = () => {
     let v = $('#code').value.trim();
