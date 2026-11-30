@@ -406,6 +406,7 @@
     startRec();
     if (!SR) toast(t('noSpeech'), 5000);
     keepAwake();
+    if (window.SetuEdge) SetuEdge.warm();
     if (window.innerWidth <= 860) closeSide();
     renderRoom(); layout();
   }
@@ -413,6 +414,7 @@
   function leaveCall() {
     for (const id of [...peers.keys()]) closePeer(id);
     [...aiL.keys()].forEach(aiDetach);
+    relayOut.clear(); relayIn.clear(); relayCheck();
     stopScreen(true);
     stopRec();
     if (localStream) localStream.getTracks().forEach((tr) => tr.stop());
@@ -436,13 +438,23 @@
     tiles.get(id).video.srcObject = peer.stream;
     pc.onicecandidate = (e) => { if (e.candidate) socket.emit('signal', { to: id, data: { candidate: e.candidate } }); };
     pc.ontrack = (e) => {
+      if (e.track.kind === 'audio') { peer.rtcAudio = e.track; if (relayIn.has(id)) return; }
       peer.stream.getTracks().filter((x) => x.kind === e.track.kind).forEach((x) => peer.stream.removeTrack(x));
       peer.stream.addTrack(e.track);
       const v = tiles.get(id) && tiles.get(id).video;
       if (v) { v.srcObject = peer.stream; v.play().catch(needTap); }
       if (e.track.kind === 'audio') { watchLevel(id, peer.stream); aiRefresh(); }
     };
+    // ১০ সেকেন্ডে সরাসরি না জুড়লে → কণ্ঠ বিকল্প পথে
+    peer.t0 = Date.now();
+    peer.relayTimer = setTimeout(() => { if (peers.get(id) === peer && pc.connectionState !== 'connected') enableRelay(id, true); }, 10000);
     pc.onconnectionstatechange = () => {
+      const st = pc.connectionState;
+      if (st === 'connected' && relayIn.has(id)) disableRelay(id, true);
+      if ((st === 'failed' || st === 'disconnected') && peers.get(id) === peer) {
+        setTimeout(() => { if (peers.get(id) === peer && pc.connectionState !== 'connected') enableRelay(id, true); }, st === 'failed' ? 0 : 4000);
+      }
+      renderDiag();
       if (pc.connectionState === 'failed' && peer.offerer) {
         try { pc.restartIce(); } catch (e) {}
         pc.createOffer({ iceRestart: true }).then((o) => pc.setLocalDescription(o))
@@ -468,6 +480,7 @@
 
   async function onSignal({ from, data }) {
     if (!inCall || !data) return;
+    if ('relay' in data) { if (data.relay) enableRelay(from, false); else disableRelay(from, false); return; }
     try {
       if (data.sdp) {
         const desc = data.sdp;
@@ -516,13 +529,106 @@
   }
   function closePeer(id) {
     const peer = peers.get(id);
-    if (peer) { try { peer.pc.close(); } catch (e) {} peers.delete(id); }
+    if (peer) { clearTimeout(peer.relayTimer); try { peer.pc.close(); } catch (e) {} peers.delete(id); }
+    relayOut.delete(id); relayIn.delete(id); relayCheck();
     const tl = tiles.get(id);
     if (tl) { tl.el.remove(); tiles.delete(id); }
     levels.delete(id);
     aiDetach(id);
     layout(); renderAlone();
   }
+  // ================= কণ্ঠের বিকল্প পথ (রিলে) =================
+  // সরাসরি সংযোগ (WebRTC) না জুড়লে: মাইকের শব্দ ছোট টুকরো করে মিটিংয়ের সংযোগ দিয়ে পাঠায়
+  const relayOut = new Set();          // যাদের কাছে আমার কণ্ঠ এভাবে যাবে
+  const relayIn = new Map();           // যাদের কণ্ঠ এভাবে আসছে: id -> {dest, next}
+  let relaySend = null, relaySeq = 0, relayHang = 0;
+  const MU = (() => { // μ-law টেবিল
+    const dec = new Float32Array(256);
+    for (let i = 0; i < 256; i++) { let u = ~i & 255; const sgn = u & 128, ex = (u >> 4) & 7, mt = u & 15; let x = ((mt << 3) + 132) << ex; x -= 132; dec[i] = (sgn ? -x : x) / 32768; }
+    return { dec };
+  })();
+  function muEnc(f) {
+    let x = Math.max(-1, Math.min(1, f)) * 32767 | 0;
+    const sgn = x < 0 ? 128 : 0; if (x < 0) x = -x; x = Math.min(x + 132, 32635);
+    let ex = 7; for (let m = 0x4000; (x & m) === 0 && ex > 0; m >>= 1) ex--;
+    return ~(sgn | (ex << 4) | ((x >> (ex + 3)) & 15)) & 255;
+  }
+  function relayCheck() {
+    const need = relayOut.size > 0 && inCall && micTrack;
+    if (need && !relaySend) {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === 'suspended') actx.resume();
+      const src = actx.createMediaStreamSource(new MediaStream([micTrack]));
+      const proc = actx.createScriptProcessor(2048, 1, 1), mute = actx.createGain(); mute.gain.value = 0;
+      src.connect(proc); proc.connect(mute); mute.connect(actx.destination);
+      const ratio = actx.sampleRate / 8000; let acc = [];
+      proc.onaudioprocess = (e) => {
+        if (!micTrack || !micTrack.enabled) { acc = []; return; }
+        const inp = e.inputBuffer.getChannelData(0);
+        for (let i = 0; i < inp.length; i += ratio) acc.push(inp[Math.floor(i)]);
+        if (acc.length < 1600) return; // ২০০ মিলি-সেকেন্ড
+        const fr = acc.splice(0, 1600);
+        let s2 = 0; for (const x of fr) s2 += x * x;
+        const rms = Math.sqrt(s2 / fr.length);
+        if (rms > 0.006) relayHang = 3; else if (relayHang > 0) relayHang--; else return; // চুপ থাকলে পাঠায় না
+        const u = new Uint8Array(fr.length); for (let i = 0; i < fr.length; i++) u[i] = muEnc(fr[i]);
+        let bin = ''; for (let i = 0; i < u.length; i++) bin += String.fromCharCode(u[i]);
+        socket.audioPub({ t: 'au', q: ++relaySeq, d: btoa(bin) });
+      };
+      relaySend = { src, proc, mute };
+    } else if (!need && relaySend) {
+      try { relaySend.proc.disconnect(); relaySend.src.disconnect(); relaySend.mute.disconnect(); } catch (e) {}
+      relaySend.proc.onaudioprocess = null; relaySend = null;
+    }
+  }
+  function onRelayAudio(from, m) {
+    const r = relayIn.get(from); if (!r || !m || !m.d) return;
+    const bin = atob(m.d), n = bin.length;
+    const buf = actx.createBuffer(1, n, 8000), ch = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) ch[i] = MU.dec[bin.charCodeAt(i)];
+    const src = actx.createBufferSource(); src.buffer = buf; src.connect(r.dest);
+    const now = actx.currentTime;
+    if (r.next < now || r.next - now > 1.0) r.next = now + 0.12; // ছোট জিটার-বাফার
+    src.start(r.next); r.next += buf.duration;
+  }
+  function enableRelay(id, notify) {
+    const peer = peers.get(id); if (!peer || !inCall) return;
+    relayOut.add(id);
+    if (!relayIn.has(id)) {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === 'suspended') actx.resume();
+      const dest = actx.createMediaStreamDestination();
+      relayIn.set(id, { dest, next: 0 });
+      socket.onAudio(onRelayAudio);
+      socket.audioSub(id);
+      peer.stream.getAudioTracks().forEach((x) => peer.stream.removeTrack(x));
+      peer.stream.addTrack(dest.stream.getAudioTracks()[0]);
+      const v = tiles.get(id) && tiles.get(id).video;
+      if (v) { v.srcObject = peer.stream; v.play().catch(needTap); }
+      watchLevel(id, peer.stream); aiDetach(id); aiRefresh();
+    }
+    relayCheck();
+    if (notify) socket.emit('signal', { to: id, data: { relay: 1 } });
+    renderDiag();
+  }
+  function disableRelay(id, notify) {
+    const peer = peers.get(id);
+    relayOut.delete(id);
+    if (relayIn.has(id)) {
+      relayIn.delete(id);
+      if (peer && peer.rtcAudio) {
+        peer.stream.getAudioTracks().forEach((x) => peer.stream.removeTrack(x));
+        peer.stream.addTrack(peer.rtcAudio);
+        const v = tiles.get(id) && tiles.get(id).video;
+        if (v) { v.srcObject = peer.stream; v.play().catch(() => {}); }
+        watchLevel(id, peer.stream); aiDetach(id); aiRefresh();
+      }
+    }
+    relayCheck();
+    if (notify) socket.emit('signal', { to: id, data: { relay: 0 } });
+    renderDiag();
+  }
+
   // মানুষ বেশি হলে ভিডিও হালকা — যাতে আটকে না যায়
   function tuneVideo() {
     const n = peers.size;
@@ -919,15 +1025,17 @@
     const L = langInfo(myLang);
     const parts = splitText(d.text, 180);
     // আগেভাগেই কণ্ঠ ডাউনলোড শুরু — বাজানোর সময় দেরি হয় না
-    const audios = parts.map((q) => { const a = new Audio(); a.preload = 'auto'; a.src = ttsUrl(L.code, q); try { a.load(); } catch (e) {} return a; });
-    queue.push({ text: d.text, gender: d.gender, from: d.from, sr: L.sr, parts, audios });
+    // ১) Microsoft neural কণ্ঠ — বক্তা ছেলে হলে ছেলে কণ্ঠ, মেয়ে হলে মেয়ে কণ্ঠ (আগেভাগে তৈরি শুরু)
+    const voice = d.gender === 'm' ? L.m : L.f;
+    const edge = window.SetuEdge && SetuEdge.ok() ? SetuEdge.synth(d.text, voice).catch(() => null) : Promise.resolve(null);
+    queue.push({ text: d.text, gender: d.gender, from: d.from, sr: L.sr, parts, edge, audios: null });
     while (queue.length > 14) queue.shift();
     if (!speaking) nextSpeak();
   }
   function duck(from, on) {
     const tl = tiles.get(from);
     if (!tl) return;
-    tl.video.volume = on ? 0.12 : 1;
+    tl.video.volume = on ? 0.05 : 1;
     tl.el.classList.toggle('tts', on);
   }
   let ttsSeq = 0;
@@ -958,9 +1066,22 @@
     const guard = setTimeout(finish, 25000);
     const L = langInfo(myLang);
     const fallback = () => { if (!done) speakLocal(it, finish); };
-    // ১) Google-এর ফ্রি কণ্ঠ (সব ফোনে বাংলাসহ সব ভাষা) — আগেই ডাউনলোড হয়ে আছে
+    const male = it.gender === 'm';
+    (it.edge || Promise.resolve(null)).then((url) => {
+      if (done) return;
+      if (url) {
+        const a = new Audio(url); curAudio = a;
+        if (it.from === 'diag') $('#diagOut').textContent += '  · Microsoft ' + (male ? '♂' : '♀');
+        a.onended = () => { URL.revokeObjectURL(url); finish(); };
+        a.onerror = () => googleTTS();
+        a.play().catch(() => googleTTS());
+      } else googleTTS();
+    });
+    // ২) না হলে Google-এর কণ্ঠ (ছেলে হলে একটু ভারী করে)
+    function googleTTS() {
+    if (it.from === 'diag' && $('#diagOut')) $('#diagOut').textContent += '  · Google';
     const parts = it.parts || splitText(it.text, 180);
-    const audios = it.audios || parts.map((q) => { const a = new Audio(); a.src = ttsUrl(L.code, q); return a; });
+    const audios = parts.map((q) => { const a = new Audio(); a.src = ttsUrl(L.code, q); return a; });
     let k = 0;
     const playPart = () => {
       if (done) return;
@@ -969,10 +1090,11 @@
       curAudio = a;
       a.onended = playPart;
       a.onerror = () => (k === 1 ? fallback() : playPart());
-      try { a.playbackRate = 1.15; } catch (e) {}
+      try { if (male) { a.preservesPitch = false; a.mozPreservesPitch = false; a.webkitPreservesPitch = false; a.playbackRate = 0.88; } else a.playbackRate = 1.15; } catch (e) {}
       a.play().catch(() => (k === 1 ? fallback() : playPart()));
     };
     playPart();
+    }
   }
   function splitText(text, max) {
     const out = []; let cur = '';
@@ -1307,6 +1429,7 @@
     }
     if (isHost()) items.unshift(['shield', 'shield', t('hostControls'), () => openSide('people')]);
     if (isHost()) items.push(['ai', 'ai', t('aiTitle') + (SetuAI.hasKey() ? ' ✓' : ''), openAIModal]);
+    items.push(['diag', 'cc', t('dgTitle'), openDiag]);
     items.push(['globe', 'globe', t('changeLang') + ' · ' + langInfo(myLang).name, openLangModal]);
     items.push(['link', 'copy', t('copy'), copyLink]);
     items.push(['shareI', 'shareI', t('share'), shareLink]);
@@ -1348,6 +1471,46 @@
     if (socket && socket.setAI) socket.setAI(SetuAI.ready());
     aiRefresh();
     toast(k ? t('aiSaved') : t('aiRemoved'));
+  };
+
+  // ================= সংযোগ ও শব্দ পরীক্ষা =================
+  let diagOpen = false;
+  function lvl(id) {
+    const l = levels.get(id); if (!l) return 0;
+    const buf = new Float32Array(l.an.fftSize); l.an.getFloatTimeDomainData(buf);
+    let p = 0; for (const x of buf) p = Math.max(p, Math.abs(x)); return Math.min(1, p * 3);
+  }
+  function renderDiag() {
+    if (!diagOpen) return;
+    const bar = (v) => `<span class="lv"><i style="width:${Math.round(v * 100)}%"></i></span>`;
+    const aiMode = !inCall ? '—' : roomSet.aiStt ? (SetuAI.hasKey() && isHost() ? t('dgAiGemini') : t('dgAiHost')) : t('dgAiOwn');
+    let h = `<div class="dg-row me"><b>${esc(myName)} (${esc(t('you'))})</b><span>${esc(langInfo(myLang).name)}</span>`
+      + `<span class="st ${micTrack && micTrack.enabled ? 'ok' : 'bad'}">${esc(micTrack ? (micTrack.enabled ? t('dgMicOn') : t('dgMicOff')) : t('dgNoMic'))}</span>${bar(micTrack && micTrack.enabled ? lvl('me') : 0)}</div>`;
+    parts.forEach((p, id) => {
+      if (p.mode !== 'call') { h += `<div class="dg-row"><b>${esc(p.name)}</b><span>${esc(langInfo(p.lang).name)}</span><span class="st">${esc(t('inChat'))}</span></div>`; return; }
+      const peer = peers.get(id);
+      const st = !peer ? ['wait', t('dgWait')] : relayIn.has(id) ? ['ok', t('dgRelay')] : peer.pc.connectionState === 'connected' ? ['ok', t('dgDirect')] : ['wait', t('dgWait')];
+      const same = langInfo(p.lang).code.split('-')[0] === langInfo(myLang).code.split('-')[0];
+      h += `<div class="dg-row"><b>${esc(p.name)}</b><span>${esc(langInfo(p.lang).name)} · ${esc(same ? t('dgOriginal') : t('dgTranslated'))}</span>`
+        + `<span class="st ${st[0]}">${esc(st[1])}</span>${bar(p.mic ? lvl(id) : 0)}${p.mic ? '' : '<small>' + esc(t('dgTheirMicOff')) + '</small>'}</div>`;
+    });
+    $('#diagList').innerHTML = h;
+    $('#diagAi').textContent = t('dgAi') + ': ' + aiMode;
+  }
+  setInterval(renderDiag, 400);
+  function openDiag() { diagOpen = true; $('#diagModal').classList.remove('hidden'); $('#diagOut').textContent = ''; renderDiag(); }
+  $('#diagClose').onclick = () => { diagOpen = false; $('#diagModal').classList.add('hidden'); };
+  $('#diagTr').onclick = async () => {
+    const to = myLang.split('-')[0] === 'en' ? 'bn' : myLang;
+    const from = to === 'bn' ? 'en' : 'en';
+    $('#diagOut').textContent = '…';
+    const t0 = Date.now();
+    const out = await setuTranslate('Hello, how are you? Where is your home?', from, to);
+    $('#diagOut').textContent = (out && out !== 'Hello, how are you? Where is your home?' ? '✓ ' : '✗ ') + out + '  (' + (Date.now() - t0) + 'ms)';
+  };
+  $('#diagTts').onclick = () => {
+    const sample = { bn: 'আসসালামু আলাইকুম, আমার কথা কি শোনা যাচ্ছে?', en: 'Hello, can you hear my voice?' }[myLang.split('-')[0]] || 'Hello, can you hear my voice?';
+    setuTranslate(sample, 'auto', myLang).then((tx) => { speak({ text: tx, gender: myGender, from: 'diag' }); $('#diagOut').textContent = '🔊 ' + tx; });
   };
 
   // ভাষা বদলানো (মিটিংয়ের মধ্যে)

@@ -49,6 +49,8 @@
     obj.mid = obj.mid || rid(6);
     const payload = await this._pack(obj);
     const o = { qos: opt && opt.retain ? 1 : 0, retain: !!(opt && opt.retain) };
+    // কণ্ঠের টুকরো: শুধু একটা সংযোগ দিয়ে (ডাটা বাঁচাতে); বাকিসব: সব সংযোগ দিয়ে
+    if (opt && opt.one) { const c = this.clients.find((x) => x.connected); if (c) c.publish(this.base + '/' + t, payload, o); return; }
     this.clients.forEach((c) => { if (c.connected) c.publish(this.base + '/' + t, payload, o); });
   };
   Bus.prototype._recv = async function (topic, payload) {
@@ -61,13 +63,19 @@
         this.seen.set(m.mid, 1);
         if (this.seen.size > 3000) this.seen.delete(this.seen.keys().next().value);
       }
-      if (this.h) this.h(topic.slice(this.base.length + 1), m);
+      const tp = topic.slice(this.base.length + 1);
+      if (tp.startsWith('au/')) { if (this.audioH) this.audioH(tp.slice(3), m); return; }
+      if (this.h) this.h(tp, m);
     } catch (e) { /* অন্য মিটিংয়ের বা নষ্ট মেসেজ */ }
   };
   Bus.prototype.end = function () { this.clients.forEach((c) => { try { c.end(true); } catch (e) {} }); };
 
   // ---------------- socket-এর মতো ছোট ক্লাস ----------------
   function Sock() { this.id = null; this._h = {}; this.connected = false; }
+  // কণ্ঠের বিকল্প পথ (সরাসরি সংযোগ না হলে)
+  Sock.prototype.audioPub = function (obj) { if (this.bus) this.bus.pub('au/' + this.id, obj, { one: true }); };
+  Sock.prototype.audioSub = function (id) { if (this.bus) this.bus.sub('au/' + id); };
+  Sock.prototype.onAudio = function (fn) { if (this.bus) this.bus.audioH = fn; };
   Sock.prototype.on = function (ev, fn) { (this._h[ev] = this._h[ev] || []).push(fn); return this; };
   Sock.prototype._fire = function (ev, d) { (this._h[ev] || []).forEach((f) => { try { f(d); } catch (e) { console.log(e); } }); };
 
@@ -145,7 +153,14 @@
 
   async function trMap(text, from, langs) {
     const uniq = [...new Set(langs)];
-    const res = await Promise.all(uniq.map((l) => setuTranslate(text, from, l)));
+    // অনুবাদ না হয়ে একই লেখা ফেরত এলে — আবার চেষ্টা (ভাষা নিজে চিনে নিয়ে)
+    const one = async (l) => {
+      let out = await setuTranslate(text, from, l);
+      if (out === text && baseOf(from) !== baseOf(l)) out = await setuTranslate(text, 'auto', l);
+      if (out === text && baseOf(from) !== baseOf(l)) { await new Promise((r) => setTimeout(r, 400)); out = await setuTranslate(text + ' ', 'auto', l); }
+      return String(out).trim();
+    };
+    const res = await Promise.all(uniq.map(one));
     const m = {}; uniq.forEach((l, i) => (m[l] = res[i])); return m;
   }
 

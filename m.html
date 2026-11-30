@@ -147,6 +147,22 @@
   </div>
 </div>
 
+<!-- সংযোগ ও শব্দ পরীক্ষা -->
+<div class="modal-bg hidden" id="diagModal">
+  <div class="modal" style="max-width:520px">
+    <h3 data-i18n="dgTitle"></h3>
+    <p data-i18n="dgDesc"></p>
+    <div id="diagList" class="dg"></div>
+    <div id="diagAi" class="dg-ai"></div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn ghost" id="diagTr" data-i18n="dgTestTr"></button>
+      <button class="btn ghost" id="diagTts" data-i18n="dgTestTts"></button>
+    </div>
+    <div id="diagOut" class="dg-out"></div>
+    <div class="row" style="margin-top:12px"><button class="btn pri" id="diagClose" data-i18n="close"></button></div>
+  </div>
+</div>
+
 <!-- অনুমতির অপেক্ষা -->
 <div class="ended hidden" id="waitScr">
   <div>
@@ -177,6 +193,7 @@
 <script src="langs.js"></script>
 <script src="common.js"></script>
 <script src="ai.js"></script>
+<script src="edge.js"></script>
 <script src="meet.js"></script>
 </body>
 </html>
