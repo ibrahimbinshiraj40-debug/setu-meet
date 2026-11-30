@@ -282,7 +282,7 @@
       $('#room').classList.remove('hidden');
       me = res.me;
       if (socket.setAI) {
-        socket.sttHandler = (b64, lang) => SetuAI.stt(b64, lang);
+        socket.sttHandler = (b64, lang, detail) => SetuAI.stt(b64, lang, detail);
         socket.setAI(SetuAI.ready());
         if (!SetuAI.ready() && !aiHintShown) { aiHintShown = true; setTimeout(() => toast(t('aiNeedKey'), 6000), 2500); }
       }
@@ -738,19 +738,37 @@
   const aiL = new Map(); // id -> Listener
   let aiSeq = 0, dictating = false;
   function aiDetach(id) { const l = aiL.get(id); if (l) { l.stop(); aiL.delete(id); } }
+  // নতুন নিয়ম: প্রত্যেকে নিজের ফোনে নিজের কথা শোনে (কার কথা কে বলল গুলিয়ে যায় না)
+  //  - হোস্ট: নিজের কথা নিজেই AI দিয়ে লেখে
+  //  - গেস্ট: নিজের কথা রেকর্ড করে হোস্টের AI-তে পাঠায়
+  //  - হোস্টের ফোনে মাইক-শোনা কাজ না করলে: একজন গেস্ট হোস্টের কণ্ঠ শুনে পাঠায়
   function aiRefresh() {
-    const on = isHost() && roomSet.aiStt && inCall && SetuAI.ready();
-    if (!on) { [...aiL.keys()].forEach(aiDetach); return; }
+    const want = new Map();
+    if (inCall && roomSet.aiStt && micTrack) {
+      if (isHost() && SetuAI.ready() && !roomSet.hostEar) want.set('me', [new MediaStream([micTrack]), (b64) => aiHeard('me', b64)]);
+      if (!isHost()) want.set('me', [new MediaStream([micTrack]), (b64) => uploadUtt(b64, '')]);
+    }
+    const hostId = [...parts.values()].find((p) => p.host);
+    if (inCall && roomSet.aiStt && !isHost() && roomSet.hostEar && roomSet.hostEar === (socket && socket.id) && hostId) {
+      const pr = peers.get(hostId.id);
+      if (pr && pr.stream.getAudioTracks().length) want.set('host', [pr.stream, (b64) => uploadUtt(b64, hostId.id)]);
+    }
+    [...aiL.keys()].forEach((id) => { if (!want.has(id) || aiL.get(id).track !== want.get(id)[0].getAudioTracks()[0]) aiDetach(id); });
+    if (!want.size) return;
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === 'suspended') actx.resume();
-    const want = new Map();
-    if (localStream && micTrack) want.set('me', new MediaStream([micTrack]));
-    peers.forEach((p, id) => { if (p.stream.getAudioTracks().length) want.set(id, p.stream); });
-    [...aiL.keys()].forEach((id) => { if (!want.has(id)) aiDetach(id); });
-    want.forEach((st, id) => {
+    want.forEach(([st, fn], id) => {
       if (aiL.has(id)) return;
-      try { aiL.set(id, new SetuAI.Listener(actx, st, (b64) => aiHeard(id, b64))); } catch (e) {}
+      try { const l = new SetuAI.Listener(actx, st, fn); l.track = st.getAudioTracks()[0]; aiL.set(id, l); } catch (e) {}
     });
+  }
+  window.__setuDbg = () => ({ ai: [...aiL.keys()], roomSet, inCall, host: isHost(), mic: !!micTrack, relay: [...relayIn.keys()] });
+  let uttSeq = 0;
+  function uploadUtt(b64, forId) {
+    if (!socket) return;
+    const sid = 'u' + (++uttSeq) + Date.now().toString(36);
+    const N = 40000, n = Math.ceil(b64.length / N);
+    for (let i = 0; i < n; i++) socket.emit('stt', { sid, i, n, data: b64.slice(i * N, (i + 1) * N), mode: 'speech', seg: uttSeq, for: forId || undefined });
   }
   // প্রত্যেক বক্তার টুকরোগুলো একসাথে লেখা হয়, কিন্তু পাঠানো হয় বলার ক্রমেই
   const aiChain = new Map();
@@ -758,7 +776,12 @@
     const who = id === 'me' ? me : parts.get(id);
     if (!who || (id !== 'me' && !who.mic) || (id === 'me' && !(micTrack && micTrack.enabled))) return;
     const lang = id === 'me' ? myLang : who.lang;
-    const job = SetuAI.stt(b64, lang).catch((e) => {
+    const job = SetuAI.stt(b64, lang, true).then((r) => {
+      // অন্য ভাষার কথা, আর সেই ভাষার কেউ আছে → পাশের জনের কণ্ঠ ঢুকেছে
+      const l2 = String(r.lang || '').split('-')[0];
+      if (l2 && l2 !== lang.split('-')[0] && [...parts.values()].some((p) => p.lang.split('-')[0] === l2)) return '';
+      return r.text;
+    }).catch((e) => {
       const m = String(e.message || e);
       if (m === 'limit' && SetuAI.limitHit()) toast(t('aiLimit'), 5000);
       if (m === 'badkey' && SetuAI.limitHit()) toast(t('aiBadKey'), 6000);
@@ -785,7 +808,8 @@
   setInterval(() => {
     const me1 = aiL.get('me'); if (!me1) return;
     let other = false; aiL.forEach((l, id) => { if (id !== 'me' && l.active) other = true; });
-    me1.paused = speaking || dictating || (other && !set.headphones);
+    me1.paused = dictating; // অনুবাদের কণ্ঠ বাজলেও শোনা চলবে — প্রতিধ্বনি লেখা মিলিয়ে বাদ দেওয়া হয়
+    void other;
   }, 120);
 
   // ---------- কথা বলার ইন্ডিকেটর ----------
@@ -1063,7 +1087,7 @@
       if (!queue.length || queue[0].from !== it.from) duck(it.from, false);
       nextSpeak();
     };
-    const guard = setTimeout(finish, 25000);
+    const guard = setTimeout(finish, Math.min(15000, 2500 + String(it.text).length * 110)); // কোনো কারণে আটকে গেলে বেশিক্ষণ না
     const L = langInfo(myLang);
     const fallback = () => { if (!done) speakLocal(it, finish); };
     const male = it.gender === 'm';
@@ -1585,14 +1609,21 @@
     } catch (e) {}
   }
   // মাইকে একদম শব্দ না এলে (অন্য অ্যাপ মাইক দখল করে রাখলে) — পরিষ্কার করে জানানো
-  let zeroSec = 0, micWarnAt = 0;
+  let zeroSec = 0, micWarnAt = 0, quietOk = 0;
   setInterval(() => {
     const l = levels.get('me');
     if (!inCall || !l || !micTrack || !micTrack.enabled) { zeroSec = 0; return; }
     const buf = new Float32Array(l.an.fftSize); l.an.getFloatTimeDomainData(buf);
     let peak = 0; for (const x of buf) peak = Math.max(peak, Math.abs(x));
-    zeroSec = peak < 0.0008 ? zeroSec + 1 : 0;
-    if (zeroSec >= 10 && Date.now() - micWarnAt > 60000) { micWarnAt = Date.now(); toast(t('micBusy'), 8000); }
+    zeroSec = peak < 0.00002 ? zeroSec + 1 : 0; // একদম শূন্য = মাইকের শব্দ পড়াই যাচ্ছে না
+    // হোস্টের ফোনে নিজের মাইকের শব্দ পড়া যাচ্ছে না → গেস্ট হোস্টের হয়ে শুনবে
+    if (isHost() && socket && socket.setHostEar) {
+      const g = [...parts.values()].find((p) => p.mode === 'call');
+      if (zeroSec >= 6 && g) socket.setHostEar(g.id);
+      else if (zeroSec === 0 && roomSet.hostEar) { quietOk = (quietOk || 0) + 1; if (quietOk > 20) { quietOk = 0; socket.setHostEar(''); } }
+      else if (zeroSec > 0) quietOk = 0;
+    }
+    if (zeroSec >= 10 && !(isHost() && roomSet.hostEar) && Date.now() - micWarnAt > 60000) { micWarnAt = Date.now(); toast(t('micBusy'), 8000); }
   }, 1000);
   let wake = null;
   async function keepAwake() { try { wake = await navigator.wakeLock.request('screen'); } catch (e) {} }

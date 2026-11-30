@@ -100,7 +100,7 @@
     this.bus.pub('c/' + id, { t: 'e', ev, d });
   };
   Hub.prototype.all = function (ev, d, except) { for (const id of this.r.members.keys()) if (id !== except) this.send(id, ev, d); };
-  Hub.prototype.settings = function () { return { lobby: this.r.lobby, lockMic: this.r.lockMic, aiStt: this.r.aiStt }; };
+  Hub.prototype.settings = function () { return { lobby: this.r.lobby, lockMic: this.r.lockMic, aiStt: this.r.aiStt, hostEar: this.r.hostEar || '' }; };
   Hub.prototype.remember = function (id, text) {
     const now = Date.now(); const l = (this.sent.get(id) || []).filter((x) => now - x.t < 20000);
     l.push({ text, t: now }); this.sent.set(id, l.slice(-12));
@@ -135,6 +135,26 @@
     if (ack) ack(res); else this.send(p.id, 'admitted', res);
     if (p.host) this.send(p.id, 'lobby', this.waitList());
   };
+  // কলের কথা: প্রত্যেকের ফোন নিজের কথা রেকর্ড করে পাঠায় → হোস্টের AI লেখে → যার যার ভাষায় অনুবাদ
+  // d.for থাকলে: অন্য কেউ হোস্টের হয়ে শুনে পাঠিয়েছে (হোস্টের ফোনে মাইক-শোনা কাজ না করলে)
+  Hub.prototype.speechFromAudio = function (from, d, b64) {
+    const r = this.r;
+    const who = d.for && r.members.has(d.for) ? d.for : from;
+    const sp = r.members.get(who); if (!sp) return;
+    const job = this.sock.sttHandler(b64, sp.lang, true).catch(() => ({ text: '' }));
+    this.chains = this.chains || new Map();
+    const chain = (this.chains.get(who) || Promise.resolve()).then(() => job).then((res) => {
+      const text = String((res && res.text) || '').trim();
+      if (!text) return;
+      const lang = baseOf(res.lang || '');
+      // অন্য ভাষার কথা, আর সেই ভাষার কেউ মিটিংয়ে আছে → পাশের জনের কণ্ঠ ঢুকেছে, বাদ
+      if (lang && lang !== baseOf(sp.lang) && [...r.members.values()].some((p) => p.id !== who && baseOf(p.lang) === lang)) return;
+      // নিজের স্পিকারে বাজা অনুবাদ আবার মাইকে ঢুকলে বাদ
+      if (this.recentTo(who).some((x) => similarTxt(x, text))) return;
+      this.handle(who, 'speech', { text, final: true, seg: 'u' + (d.seg || Date.now()) }, null);
+    });
+    this.chains.set(who, chain);
+  };
   Hub.prototype.updateAI = function () {
     const h = this.r.members.get(this.sock.id);
     const on = !!(this.sock.aiOn && h && h.mode === 'call');
@@ -150,6 +170,7 @@
   const cleanName = (s) => String(s || '').replace(/[<>]/g, '').trim().slice(0, 40) || 'Guest';
   const validLang = (c) => (typeof SETU_LANGS !== 'undefined' ? SETU_LANGS : []).some((l) => l.code === c) ? c : 'en';
   const baseOf = (c) => String(c || '').split('-')[0].toLowerCase();
+  const similarTxt = (a, b) => (window.SetuAI ? SetuAI.similar(a, b) : a === b);
 
   async function trMap(text, from, langs) {
     const uniq = [...new Set(langs)];
@@ -234,6 +255,7 @@
         this.sttParts.delete(k);
         const b64 = st.parts.join('');
         const fn = this.sock.sttHandler;
+        if (d.mode === 'speech') { if (fn) this.speechFromAudio(from, d, b64); return; }
         if (!fn) return this.send(from, 'stt-result', { sid: d.sid, error: 'nokey' });
         fn(b64, me.lang).then((text) => this.send(from, 'stt-result', { sid: d.sid, text }))
           .catch((e) => this.send(from, 'stt-result', { sid: d.sid, error: String(e && e.message || e) }));
@@ -301,6 +323,11 @@
     this.hub.handle(this.id, ev, d, ack ? (res) => setTimeout(() => ack(res), 0) : null);
   };
   HostSock.prototype.setAI = function (on) { this.aiOn = !!on; this.hub.updateAI(); };
+  // হোস্টের নিজের মাইক-শোনা কাজ না করলে: একজন গেস্টকে বলা হোস্টের কণ্ঠ শুনে পাঠাতে
+  HostSock.prototype.setHostEar = function (id) {
+    if ((this.hub.r.hostEar || '') === (id || '')) return;
+    this.hub.r.hostEar = id || ''; this.hub.all('settings', this.hub.settings());
+  };
   // হোস্টের AI যা শুনল — যেন ওই মানুষটা নিজে বলেছে
   HostSock.prototype.speechAs = function (pid, text, seg) { this.hub.handle(pid, 'speech', { text, final: true, seg: 'ai' + seg }, null); };
   HostSock.prototype.recentTo = function (pid) { return this.hub.recentTo(pid); };

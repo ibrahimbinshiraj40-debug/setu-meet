@@ -28,11 +28,14 @@
   async function transcribe(b64, langName) {
     const key = getKey();
     if (!key) throw new Error('nokey');
-    const prompt = 'Transcribe the speech in this audio exactly as spoken. The speaker is speaking ' + langName +
-      '. Write it in the native script of that language. Output ONLY the spoken words, nothing else. If there is no clear human speech, output exactly: -';
+    // ভাষা AI নিজে চিনবে — যাতে পাশের জনের অন্য ভাষার কথা ঢুকলে ধরা যায়
+    const prompt = 'Transcribe the human speech in this audio exactly as spoken. The speaker normally speaks ' + langName +
+      ', but write what is ACTUALLY spoken, in the native script of the language actually spoken (Bengali in Bengali script, Hindi in Devanagari, etc). ' +
+      'Never translate. Never transliterate into Latin letters. Reply ONLY with JSON: {"lang":"<ISO 639-1 code of the language actually spoken>","text":"<the exact words>"}. ' +
+      'If there is no clear human speech, reply {"lang":"","text":""}.';
     const mk = (think) => JSON.stringify({
       contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'audio/wav', data: b64 } }] }],
-      generationConfig: think ? { temperature: 0, maxOutputTokens: 400, thinkingConfig: { thinkingBudget: 0 } } : { temperature: 0, maxOutputTokens: 400 }
+      generationConfig: think ? { temperature: 0, maxOutputTokens: 500, responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } } : { temperature: 0, maxOutputTokens: 500, responseMimeType: 'application/json' }
     });
     const list = goodModel ? [goodModel, ...MODELS.filter((m) => m !== goodModel)] : MODELS;
     const tries = [];
@@ -59,8 +62,11 @@
       const j = await r.json();
       goodModel = m; localStorage.setItem('setu_gemini_model', m);
       const txt = ((((j.candidates || [])[0] || {}).content || {}).parts || []).map((p) => p.text || '').join('').trim();
-      if (!txt || txt === '-' || /^[\-.\s]+$/.test(txt)) return '';
-      return txt.replace(/^["“]|["”]$/g, '');
+      let out = { text: txt, lang: '' };
+      try { const p = JSON.parse(txt.replace(/^```(json)?|```$/g, '').trim()); out = { text: String(p.text || ''), lang: String(p.lang || '').toLowerCase() }; } catch (e) {}
+      out.text = out.text.trim().replace(/^["“]|["”]$/g, '');
+      if (!out.text || /^[\-.\s]+$/.test(out.text)) return { text: '', lang: out.lang };
+      return out;
     }
     throw new Error('nomodel');
   }
@@ -153,14 +159,17 @@
     });
   }
   // সব মিলিয়ে: key থাকলে Gemini, না থাকলে/না চললে ফোনের নিজেরটা
-  async function stt(b64, langCode) {
+  // detail=true হলে {text, lang} — নাহলে শুধু লেখা
+  async function stt(b64, langCode, detail) {
     const name = typeof langInfo === 'function' ? langInfo(langCode).en : langCode;
+    let r = null;
     if (getKey()) {
-      try { return await transcribe(b64, name); }
+      try { r = await transcribe(b64, name); }
       catch (e) { if (!nativeOK()) throw e; }
     }
-    if (nativeOK()) return nativeStt(b64, langCode);
-    throw new Error('nokey');
+    if (!r && nativeOK()) r = { text: await nativeStt(b64, langCode), lang: '' };
+    if (!r) throw new Error('nokey');
+    return detail ? r : r.text;
   }
 
   window.SetuAI = {
