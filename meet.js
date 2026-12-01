@@ -10,6 +10,10 @@
   // তখন কলে ওর কণ্ঠ আর কেউ শোনে না। তাই কলের মধ্যে এটা খুব সাবধানে চালানো হয়।
   const ANDROID_WEB = !window.SetuNative && /Android/i.test(navigator.userAgent);
   let outMuted = false; // শুধু আমার ফোনে অন্যদের শব্দ বন্ধ (স্পিকার বাটন)
+  // অ্যাপের (APK) ভেতরে: অন্যদের আসল কণ্ঠ ভিডিও-বক্স দিয়ে বাজালে ফোন সেটা "ফোন-কলের লাইনে" পাঠায় —
+  // অনেক ফোনে সেখানে শব্দই শোনা যায় না (অথচ অনুবাদের কণ্ঠ শোনা যায়)। তাই অ্যাপে আসল কণ্ঠও
+  // অনুবাদের কণ্ঠের মতো একই লাইনে (মিডিয়া) বাজানো হয় — যেখানে শব্দ নিশ্চিত শোনা যায়।
+  const WA_OUT = !!window.SetuNative || localStorage.getItem('setu_waout') === '1';
   // অ্যাপের (APK) ভেতরে: ফোনের নিজের কথা-শোনা সিস্টেম ব্যবহার
   if (window.SetuNative) {
     SR = function NativeSR() { this.lang = 'en-US'; this.onresult = this.onerror = this.onend = null; };
@@ -448,7 +452,7 @@
       peer.stream.addTrack(e.track);
       const v = tiles.get(id) && tiles.get(id).video;
       if (v) { v.srcObject = peer.stream; v.play().catch(needTap); }
-      if (e.track.kind === 'audio') { watchLevel(id, peer.stream); aiRefresh(); }
+      if (e.track.kind === 'audio') { watchLevel(id, peer.stream); aiRefresh(); syncOut(); }
     };
     // ১০ সেকেন্ডে সরাসরি না জুড়লে → কণ্ঠ বিকল্প পথে
     peer.t0 = Date.now();
@@ -545,7 +549,8 @@
   // ================= কণ্ঠের বিকল্প পথ (রিলে) =================
   // সরাসরি সংযোগ (WebRTC) না জুড়লে: মাইকের শব্দ ছোট টুকরো করে মিটিংয়ের সংযোগ দিয়ে পাঠায়
   const relayOut = new Set();          // যাদের কাছে আমার কণ্ঠ এভাবে যাবে
-  const relayIn = new Map();           // যাদের কণ্ঠ এভাবে আসছে: id -> {dest, next}
+  const relayIn = new Map();
+  const relayRx = {};           // যাদের কণ্ঠ এভাবে আসছে: id -> {dest, next}
   let relaySend = null, relaySeq = 0, relayHang = 0;
   const MU = (() => { // μ-law টেবিল
     const dec = new Float32Array(256);
@@ -587,11 +592,13 @@
     }
   }
   function onRelayAudio(from, m) {
+    relayRx[from] = (relayRx[from] || 0) + 1;
     const r = relayIn.get(from); if (!r || !m || !m.d) return;
     const bin = atob(m.d), n = bin.length;
     const buf = actx.createBuffer(1, n, 8000), ch = buf.getChannelData(0);
     for (let i = 0; i < n; i++) ch[i] = MU.dec[bin.charCodeAt(i)];
     const src = actx.createBufferSource(); src.buffer = buf; src.connect(r.dest);
+    if (r.out) src.connect(r.out);
     const now = actx.currentTime;
     if (r.next < now || r.next - now > 1.0) r.next = now + 0.12; // ছোট জিটার-বাফার
     src.start(r.next); r.next += buf.duration;
@@ -612,7 +619,7 @@
       if (v) { v.srcObject = peer.stream; v.play().catch(needTap); }
       watchLevel(id, peer.stream); aiDetach(id); aiRefresh();
     }
-    relayCheck();
+    relayCheck(); syncOut();
     if (notify) socket.emit('signal', { to: id, data: { relay: 1 } });
     renderDiag();
   }
@@ -629,9 +636,54 @@
         watchLevel(id, peer.stream); aiDetach(id); aiRefresh();
       }
     }
-    relayCheck();
+    relayCheck(); syncOut();
     if (notify) socket.emit('signal', { to: id, data: { relay: 0 } });
     renderDiag();
+  }
+
+  // ---------- অন্যদের আসল কণ্ঠ বাজানো (অ্যাপে: মিডিয়া লাইনে) ----------
+  const outN = new Map(); // id -> {key, src, g, an}
+  const ducked = new Set();
+  function dropOut(id) {
+    const n = outN.get(id); if (!n) return;
+    try { if (n.src) n.src.disconnect(); n.g.disconnect(); } catch (e) {}
+    const r = relayIn.get(id); if (r && r.out === n.g) r.out = null;
+    outN.delete(id);
+  }
+  function syncOut() {
+    if (!WA_OUT) return;
+    if (!inCall || !peers.size) { [...outN.keys()].forEach(dropOut); return; }
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state !== 'running') actx.resume();
+    } catch (e) { return; }
+    peers.forEach((p, id) => {
+      const r = relayIn.get(id);
+      const live = p.rtcAudio && p.rtcAudio.readyState === 'live';
+      const key = r ? 'relay' : live ? p.rtcAudio.id : null;
+      let n = outN.get(id);
+      if (n && n.key !== key) { dropOut(id); n = null; }
+      if (!n && key) {
+        try {
+          const g = actx.createGain(); g.connect(actx.destination);
+          const an = actx.createAnalyser(); an.fftSize = 256; g.connect(an);
+          let src = null;
+          if (r) r.out = g;
+          else { src = actx.createMediaStreamSource(new MediaStream([p.rtcAudio])); src.connect(g); }
+          n = { key, src, g, an }; outN.set(id, n);
+        } catch (e) { n = null; }
+      }
+      if (n) n.g.gain.value = outMuted ? 0 : ducked.has(id) ? 0.05 : 1;
+      const tl = tiles.get(id);
+      if (tl) { tl.video.muted = true; if (tl.video.paused && tl.video.srcObject) tl.video.play().catch(() => {}); }
+    });
+    [...outN.keys()].forEach((id) => { if (!peers.has(id)) dropOut(id); });
+  }
+  setInterval(syncOut, 800);
+  function outLevel(id) {
+    const n = outN.get(id); if (!n) return -1;
+    const b = new Float32Array(n.an.fftSize); n.an.getFloatTimeDomainData(b);
+    let m = 0; for (const x of b) m = Math.max(m, Math.abs(x)); return m;
   }
 
   // মানুষ বেশি হলে ভিডিও হালকা — যাতে আটকে না যায়
@@ -686,7 +738,7 @@
     $('#grid').appendChild(el);
     const tl = { el, video: el.querySelector('video') };
     tiles.set(id, tl);
-    if (id !== 'me') tl.video.muted = outMuted;
+    if (id !== 'me') tl.video.muted = WA_OUT || outMuted;
     updateTile(id);
     layout(); renderAlone();
     return tl;
@@ -768,7 +820,7 @@
       try { const l = new SetuAI.Listener(actx, st, fn); l.track = st.getAudioTracks()[0]; aiL.set(id, l); } catch (e) {}
     });
   }
-  window.__setuDbg = () => ({ ai: [...aiL.keys()], roomSet, inCall, host: isHost(), mic: !!micTrack, relay: [...relayIn.keys()] });
+  window.__setuDbg = () => ({ rx: relayRx, tx: relaySeq, out: [...outN.keys()].map((id) => [id, outN.get(id).key === 'relay' ? 'relay' : 'rtc', +outLevel(id).toFixed(3)]), actx: actx && actx.state, ai: [...aiL.keys()], roomSet, inCall, host: isHost(), mic: !!micTrack, relay: [...relayIn.keys()] });
   let uttSeq = 0;
   function uploadUtt(b64, forId) {
     if (!socket) return;
@@ -1065,7 +1117,8 @@
   let speaking = false, curAudio = null;
   // স্পিকার বাটন: শুধু আমার ফোনে সবার শব্দ বন্ধ/চালু — অন্যদের উপর কোনো প্রভাব নেই
   function applyOut() {
-    tiles.forEach((tl, id) => { if (id !== 'me') tl.video.muted = outMuted; });
+    tiles.forEach((tl, id) => { if (id !== 'me') tl.video.muted = WA_OUT || outMuted; });
+    syncOut();
     if (outMuted) { queue.length = 0; if (curAudio) try { curAudio.pause(); } catch (e) {} try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} }
     renderSpk();
   }
@@ -1099,7 +1152,9 @@
     const tl = tiles.get(from);
     if (!tl) return;
     tl.video.volume = on ? 0.05 : 1;
-    tl.video.muted = from === 'me' || outMuted;
+    tl.video.muted = from === 'me' || WA_OUT || outMuted;
+    if (on) ducked.add(from); else ducked.delete(from);
+    syncOut();
     tl.el.classList.toggle('tts', on);
   }
   let ttsSeq = 0;
