@@ -6,6 +6,10 @@
   const LINK = setuMeetLink(roomId);
   const REACTS = { like: '👍', love: '❤️', clap: '👏', laugh: '😂', wow: '😮', sad: '😢', party: '🎉' };
   let SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  // অ্যান্ড্রয়েডের ব্রাউজারে কথা-শোনা (SpeechRecognition) চালু থাকলে মাইক দখল করে নেয় —
+  // তখন কলে ওর কণ্ঠ আর কেউ শোনে না। তাই কলের মধ্যে এটা খুব সাবধানে চালানো হয়।
+  const ANDROID_WEB = !window.SetuNative && /Android/i.test(navigator.userAgent);
+  let outMuted = false; // শুধু আমার ফোনে অন্যদের শব্দ বন্ধ (স্পিকার বাটন)
   // অ্যাপের (APK) ভেতরে: ফোনের নিজের কথা-শোনা সিস্টেম ব্যবহার
   if (window.SetuNative) {
     SR = function NativeSR() { this.lang = 'en-US'; this.onresult = this.onerror = this.onend = null; };
@@ -222,6 +226,7 @@
     return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
   }
   function unlockAudio() {
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state !== 'running') actx.resume(); } catch (e) {}
     try { ttsAudio.src = silentWav(); ttsAudio.play().catch(() => {}); } catch (e) {}
     try { if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch (e) {}
   }
@@ -681,6 +686,7 @@
     $('#grid').appendChild(el);
     const tl = { el, video: el.querySelector('video') };
     tiles.set(id, tl);
+    if (id !== 'me') tl.video.muted = outMuted;
     updateTile(id);
     layout(); renderAlone();
     return tl;
@@ -964,6 +970,7 @@
   function startRec() {
     if (roomSet.aiStt) return; // হোস্টের AI এই কাজ করছে
     if (!SR || !inCall || !micTrack || !micTrack.enabled) return;
+    if (ANDROID_WEB && !srAllowed()) return; // মাইক দখল হবে — আসল কণ্ঠ যাওয়া বেশি জরুরি
     recOn = true;
     if (rec) return;
     rec = new SR();
@@ -998,6 +1005,18 @@
     };
     try { rec.start(); } catch (e) { rec = null; }
   }
+  // আমার ভাষার কেউ কলে থাকলে → ফোনের কথা-শোনা চালাব না (তাহলে মাইক দখল হয়ে আসল কণ্ঠ যাবে না)
+  function srAllowed() {
+    const others = [...parts.values()].filter((p) => p.mode === 'call');
+    if (!others.length) return false;
+    return !others.some((p) => sameLang(p.lang, myLang));
+  }
+  setInterval(() => {
+    if (!ANDROID_WEB || !inCall || roomSet.aiStt || !micTrack || !micTrack.enabled || dictating) return;
+    const ok = srAllowed();
+    if (ok && !rec && !recPaused) startRec();
+    else if (!ok && rec) { recOn = false; try { rec.stop(); } catch (e) {} }
+  }, 2500);
   function stopRec() { recOn = false; if (rec) { try { rec.stop(); } catch (e) {} } }
   function pauseRec(p) {
     if (set.headphones) return;
@@ -1044,8 +1063,28 @@
   // ---------- অনুবাদ করা কথা ভয়েসে বলা ----------
   const queue = [];
   let speaking = false, curAudio = null;
+  // স্পিকার বাটন: শুধু আমার ফোনে সবার শব্দ বন্ধ/চালু — অন্যদের উপর কোনো প্রভাব নেই
+  function applyOut() {
+    tiles.forEach((tl, id) => { if (id !== 'me') tl.video.muted = outMuted; });
+    if (outMuted) { queue.length = 0; if (curAudio) try { curAudio.pause(); } catch (e) {} try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} }
+    renderSpk();
+  }
+  function renderSpk() {
+    let b = document.getElementById('bSpk');
+    if (!b) {
+      const st = document.getElementById('stage'); if (!st) return;
+      b = document.createElement('button'); b.id = 'bSpk'; b.className = 'spkbtn';
+      b.onclick = () => { outMuted = !outMuted; applyOut(); toast(t(outMuted ? 'spkOff' : 'spkOn'), 1800); };
+      st.appendChild(b);
+    }
+    b.classList.toggle('off', outMuted);
+    b.classList.toggle('hidden', !inCall);
+    b.innerHTML = icon(outMuted ? 'volOff' : 'vol');
+    b.title = t(outMuted ? 'spkOff' : 'spkOn');
+  }
   const ttsUrl = (code, q) => 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=' + encodeURIComponent(code) + '&total=1&idx=0&textlen=' + q.length + '&q=' + encodeURIComponent(q);
   function speak(d) {
+    if (outMuted) return; // স্পিকার বন্ধ — অনুবাদ লেখায় দেখাবে, শব্দে না
     const L = langInfo(myLang);
     const parts = splitText(d.text, 180);
     // আগেভাগেই কণ্ঠ ডাউনলোড শুরু — বাজানোর সময় দেরি হয় না
@@ -1060,6 +1099,7 @@
     const tl = tiles.get(from);
     if (!tl) return;
     tl.video.volume = on ? 0.05 : 1;
+    tl.video.muted = from === 'me' || outMuted;
     tl.el.classList.toggle('tts', on);
   }
   let ttsSeq = 0;
@@ -1408,6 +1448,7 @@
   function renderCount() {
     const n = parts.size + 1;
     $('#chCount').textContent = n + ' ' + t('participants') + ' · ' + roomId;
+    renderSpk();
     $('#callHead').innerHTML = `<b>Setu Meet</b><span>${n} ${esc(t('participants'))}</span>` + (roomSet.aiStt ? `<i>${icon('ai')}AI</i>` : '');
     const lb = isHost() && lobby.length;
     const cnt = lb ? `<span class="cnt" style="background:var(--yel);color:#000">${lobby.length}</span>` : n > 1 ? `<span class="cnt">${n}</span>` : '';
@@ -1627,6 +1668,7 @@
   setInterval(() => {
     const l = levels.get('me');
     if (!inCall || !l || !micTrack || !micTrack.enabled) { zeroSec = 0; return; }
+    if (actx && actx.state !== 'running') { try { actx.resume(); } catch (e) {} zeroSec = 0; return; }
     const buf = new Float32Array(l.an.fftSize); l.an.getFloatTimeDomainData(buf);
     let peak = 0; for (const x of buf) peak = Math.max(peak, Math.abs(x));
     zeroSec = peak < 0.00002 ? zeroSec + 1 : 0; // একদম শূন্য = মাইকের শব্দ পড়াই যাচ্ছে না
@@ -1639,6 +1681,12 @@
     }
     if (zeroSec >= 10 && !(isHost() && roomSet.hostEar) && Date.now() - micWarnAt > 60000) { micWarnAt = Date.now(); toast(t('micBusy'), 8000); }
   }, 1000);
+  // যেকোনো ছোঁয়ায় শব্দ-ইঞ্জিন চালু (বন্ধ থাকলে মাইক/রিলে কিছুই কাজ করে না)
+  ['pointerdown', 'touchstart', 'keydown'].forEach((ev) => document.addEventListener(ev, () => {
+    try { if (actx && actx.state !== 'running') actx.resume(); } catch (e) {}
+  }, { passive: true, capture: true }));
+  // হোস্ট: ফোনের AI কাজ করা বন্ধ হলে সবাইকে জানানো (তখন গেস্টরা নিজের ফোনে শুনবে)
+  setInterval(() => { if (isHost() && socket && socket.setAI) socket.setAI(SetuAI.ready()); }, 5000);
   let wake = null;
   async function keepAwake() { try { wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && inCall) keepAwake(); });

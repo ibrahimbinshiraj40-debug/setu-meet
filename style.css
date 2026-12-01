@@ -487,3 +487,10 @@ body{background:radial-gradient(1100px 620px at 0% -15%,#1e1b4b66,transparent 60
 .dg-row small{grid-column:1/3;color:#f87171;font-size:11px}
 .dg-ai{margin-top:10px;font-size:13px;color:#c7d2fe}
 .dg-out{margin-top:10px;font-size:13px;color:var(--tx);min-height:18px;word-break:break-word}
+
+/* নিজের ফোনের স্পিকার বাটন (Google Meet-এর মতো উপরে ডানে) */
+.spkbtn{position:absolute;right:14px;top:10px;z-index:6;width:42px;height:42px;border-radius:50%;border:1px solid #ffffff1f;
+  background:#0b0e14b8;backdrop-filter:blur(12px);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.spkbtn .ic{width:22px;height:22px}
+.spkbtn.off{background:#ef4444;border-color:#ef4444}
+.room.chatmode .spkbtn{display:none}
