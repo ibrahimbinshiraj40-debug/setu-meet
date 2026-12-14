@@ -494,3 +494,44 @@ body{background:radial-gradient(1100px 620px at 0% -15%,#1e1b4b66,transparent 60
 .spkbtn .ic{width:22px;height:22px}
 .spkbtn.off{background:#ef4444;border-color:#ef4444}
 .room.chatmode .spkbtn{display:none}
+
+/* ================= v4: নরম কাচের (glass) ডিজাইন ================= */
+:root{--glass:rgba(255,255,255,.055);--glass2:rgba(255,255,255,.09);--gline:rgba(255,255,255,.11);--blur:saturate(160%) blur(18px)}
+body::before{content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;
+  background:radial-gradient(40% 35% at 15% 10%,#7c3aed40,transparent 70%),radial-gradient(35% 30% at 90% 20%,#06b6d433,transparent 70%),
+  radial-gradient(45% 40% at 60% 100%,#ec489926,transparent 70%),#07080d;animation:aurora 22s ease-in-out infinite alternate}
+@keyframes aurora{to{transform:translate3d(-3%,2%,0) scale(1.06)}}
+body{background:transparent}
+.room{background:radial-gradient(70% 45% at 20% 0%,#7c3aed2e,transparent 70%),radial-gradient(60% 40% at 100% 100%,#06b6d424,transparent 70%),#06070b}
+.modal,.lang-card,.field,.lang-pick,.code-box,.feat,.preview,.mode-card,.dg-row,.side,.pop{backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur)}
+.modal{background:linear-gradient(180deg,rgba(40,44,64,.78),rgba(22,24,36,.82));border:1px solid var(--gline);border-radius:26px;box-shadow:0 30px 80px #000b,inset 0 1px 0 #ffffff14;animation:sheet .28s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes sheet{from{transform:translateY(26px) scale(.97);opacity:0}}
+.lang-card{background:var(--glass);border:1px solid var(--gline);border-radius:18px;transition:transform .18s cubic-bezier(.2,.9,.3,1.3),background .18s,border-color .18s}
+.lang-card:hover{background:var(--glass2)}
+.lang-card.on,.lang-card.sel{border-color:#a78bfa;background:linear-gradient(135deg,#7c3aed33,#06b6d422)}
+.field{background:rgba(255,255,255,.05);border:1px solid var(--gline);border-radius:16px;transition:border-color .2s,box-shadow .2s}
+.field:focus{border-color:#a78bfa;box-shadow:0 0 0 4px #a78bfa26}
+.btn{transition:transform .18s cubic-bezier(.2,.9,.3,1.3),box-shadow .2s,background .2s}
+.btn.pri{background:linear-gradient(135deg,#7c3aed,#4f46e5 45%,#06b6d4);box-shadow:0 10px 30px #6d28d955,inset 0 1px 0 #ffffff33}
+.btn.ghost{background:var(--glass2);border:1px solid var(--gline)}
+.tile{border-radius:24px;border:1px solid #ffffff12;background:linear-gradient(160deg,rgba(38,40,60,.85),rgba(14,15,24,.9));box-shadow:0 14px 40px #0009;animation:tilein .35s cubic-bezier(.2,.9,.3,1.1)}
+@keyframes tilein{from{transform:scale(.94);opacity:0}}
+.tile.speaking{box-shadow:0 0 0 3px #a78bfa,0 0 30px #8b5cf699,0 14px 40px #0009}
+.bar.callbar{padding:8px 10px calc(12px + env(safe-area-inset-bottom))}
+.bar .mid{background:rgba(20,22,34,.72);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--gline);border-radius:999px;box-shadow:0 14px 40px #000a,inset 0 1px 0 #ffffff12}
+.cb{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.08);transition:transform .18s cubic-bezier(.2,.9,.3,1.3),background .2s}
+.cb:hover{background:rgba(255,255,255,.14)}
+.cb.off,.cb.red{background:#ef4444;border-color:#ef4444}
+.cb.end{background:linear-gradient(135deg,#ef4444,#dc2626);box-shadow:0 8px 24px #ef444466}
+#toasts{top:calc(64px + env(safe-area-inset-top))}
+.toast{background:rgba(24,26,40,.86);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--gline);border-radius:18px;animation:toastin .3s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes toastin{from{transform:translateY(-12px) scale(.96);opacity:0}}
+.cap{backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border-radius:16px}
+.callhead{background:rgba(14,16,26,.7);border:1px solid var(--gline)}
+.spkbtn{background:rgba(14,16,26,.7);border:1px solid var(--gline);transition:transform .18s cubic-bezier(.2,.9,.3,1.3),background .2s}
+.side{background:rgba(14,15,24,.9);border-left:1px solid var(--gline)}
+@media (prefers-reduced-motion:reduce){body::before{animation:none}*{animation-duration:.01ms!important}}
+.mode{background:var(--glass);border:1px solid var(--gline);border-radius:20px;backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);transition:transform .18s cubic-bezier(.2,.9,.3,1.3),background .2s,border-color .2s}
+.mode:hover{background:var(--glass2);border-color:#a78bfa88}
+.mode .mi{background:linear-gradient(135deg,#7c3aed,#06b6d4)!important;box-shadow:0 8px 20px #7c3aed55}
+.code-box{background:var(--glass);border:1px solid var(--gline);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur)}

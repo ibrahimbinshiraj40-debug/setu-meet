@@ -6,6 +6,7 @@
   const MODELS = ['gemini-2.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
   let goodModel = localStorage.getItem('setu_gemini_model') || '';
   let limitWarned = 0;
+  const cool = {};
 
   const getKey = () => (localStorage.getItem(KEY_LS) || '').trim();
   const setKey = (k) => { if (k) localStorage.setItem(KEY_LS, k.trim()); else localStorage.removeItem(KEY_LS); goodModel = ''; };
@@ -37,10 +38,15 @@
       contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'audio/wav', data: b64 } }] }],
       generationConfig: think ? { temperature: 0, maxOutputTokens: 500, responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } } : { temperature: 0, maxOutputTokens: 500, responseMimeType: 'application/json' }
     });
-    const list = goodModel ? [goodModel, ...MODELS.filter((m) => m !== goodModel)] : MODELS;
+    const now0 = Date.now();
+    const list0 = goodModel ? [goodModel, ...MODELS.filter((m) => m !== goodModel)] : MODELS;
+    const list = list0.filter((m) => !(cool[m] > now0)); // এক মিনিটের সীমা শেষ হওয়া মডেল বাদ
+    if (!list.length) throw new Error('limit');
     const tries = [];
     list.forEach((m) => { tries.push([m, true]); tries.push([m, false]); });
+    let limited = 0;
     for (const [m, think] of tries) {
+      if (cool[m] > Date.now()) continue;
       const body = mk(think);
       let r;
       try {
@@ -56,8 +62,8 @@
         }
         continue;
       }
-      if (r.status === 429) { throw new Error('limit'); }
       if (r.status === 403) throw new Error('badkey');
+      if (r.status === 429) { cool[m] = Date.now() + 45000; limited++; continue; } // এই মডেলের সীমা শেষ — পরের মডেল
       if (!r.ok) continue;
       const j = await r.json();
       goodModel = m; localStorage.setItem('setu_gemini_model', m);
@@ -68,7 +74,7 @@
       if (!out.text || /^[\-.\s]+$/.test(out.text)) return { text: '', lang: out.lang };
       return out;
     }
-    throw new Error('nomodel');
+    throw new Error(limited ? 'limit' : 'nomodel');
   }
 
   // ---------- কথা শুরু/শেষ ধরা (VAD) ----------
@@ -160,20 +166,26 @@
   }
   // সব মিলিয়ে: key থাকলে Gemini, না থাকলে/না চললে ফোনের নিজেরটা
   // detail=true হলে {text, lang} — নাহলে শুধু লেখা
+  // পরপর কয়েকবার কাজ না করলে কিছুক্ষণ "AI নেই" ধরা হয় — তখন প্রত্যেকের ফোন নিজে শোনে
+  let failStreak = 0, failAt = 0;
   async function stt(b64, langCode, detail) {
     const name = typeof langInfo === 'function' ? langInfo(langCode).en : langCode;
     let r = null;
-    if (getKey()) {
-      try { r = await transcribe(b64, name); }
-      catch (e) { if (!nativeOK()) throw e; }
-    }
-    if (!r && nativeOK()) r = { text: await nativeStt(b64, langCode), lang: '' };
-    if (!r) throw new Error('nokey');
+    try {
+      if (getKey()) {
+        try { r = await transcribe(b64, name); }
+        catch (e) { if (!nativeOK()) throw e; }
+      }
+      if (!r && nativeOK()) r = { text: await nativeStt(b64, langCode), lang: '' };
+      if (!r) throw new Error('nokey');
+    } catch (e) { failStreak++; failAt = Date.now(); throw e; }
+    failStreak = 0;
     return detail ? r : r.text;
   }
+  const healthy = () => !(failStreak >= 4 && Date.now() - failAt < 60000);
 
   window.SetuAI = {
-    getKey, setKey, hasKey: () => !!getKey(), ready: () => !!getKey() || nativeOK(), nativeOK, stt,
+    getKey, setKey, hasKey: () => !!getKey(), ready: () => (!!getKey() || nativeOK()) && healthy(), nativeOK, stt,
     transcribe, Listener, wavB64, similar,
     limitHit: () => { const n = Date.now(); if (n - limitWarned > 60000) { limitWarned = n; return true; } return false; }
   };

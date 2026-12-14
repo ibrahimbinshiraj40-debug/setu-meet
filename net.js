@@ -211,7 +211,8 @@
       }
       case 'update': {
         if (!me || !d) return;
-        for (const k of ['mic', 'cam', 'hand', 'screen']) if (k in d) me[k] = !!d[k];
+        for (const k of ['mic', 'cam', 'hand', 'screen', 'ear']) if (k in d) me[k] = !!d[k];
+        if (d.stat && typeof d.stat === 'object') { me.stat = d.stat; this.hosts().forEach((h) => this.send(h.id, 'stat', { id: from, stat: d.stat })); return; }
         if (r.lockMic && !me.host) me.mic = false;
         if (d.mode === 'call' || d.mode === 'chat') me.mode = d.mode;
         if (me.host) this.updateAI();
@@ -240,7 +241,7 @@
         const list = this.others(from);
         if (!list.length) return;
         const map = await trMap(text, me.lang, list.map((x) => x.lang));
-        const base = { from, name: me.name, srcLang: me.lang, gender: me.gender, original: text, final: !!d.final, seg: String(d.seg || '') };
+        const base = { from, name: me.name, srcLang: me.lang, gender: me.gender, original: text, final: !!d.final, seg: String(d.seg || ''), nv: !!d.nv };
         list.forEach((x) => { if (d.final) this.remember(x.id, map[x.lang]); this.send(x.id, 'speech', { ...base, text: map[x.lang], same: baseOf(x.lang) === baseOf(me.lang) }); });
         return;
       }

@@ -13,7 +13,12 @@
   // অ্যাপের (APK) ভেতরে: অন্যদের আসল কণ্ঠ ভিডিও-বক্স দিয়ে বাজালে ফোন সেটা "ফোন-কলের লাইনে" পাঠায় —
   // অনেক ফোনে সেখানে শব্দই শোনা যায় না (অথচ অনুবাদের কণ্ঠ শোনা যায়)। তাই অ্যাপে আসল কণ্ঠও
   // অনুবাদের কণ্ঠের মতো একই লাইনে (মিডিয়া) বাজানো হয় — যেখানে শব্দ নিশ্চিত শোনা যায়।
-  const WA_OUT = !!window.SetuNative || localStorage.getItem('setu_waout') === '1';
+  // নতুন অ্যাপে: অন্যদের আসল কণ্ঠ আসে ছোট টুকরোয় আর বাজে ফোনের নিজের প্লেয়ারে (অনুবাদের কণ্ঠের লাইনেই) —
+  // কোনো ফোনের WebView/কল-লাইনের সমস্যায় আর আটকায় না
+  const NAT = () => window.SetuNative || window.__setuEarStub || {};
+  const NATIVE_EAR = !!NAT().pcm;
+  const WA_OUT = !NATIVE_EAR && (!!window.SetuNative || localStorage.getItem('setu_waout') === '1');
+  const ELMUTE = WA_OUT || NATIVE_EAR; // ভিডিও-বক্স থেকে শব্দ বাজবে না (অন্য পথে বাজে)
   // অ্যাপের (APK) ভেতরে: ফোনের নিজের কথা-শোনা সিস্টেম ব্যবহার
   if (window.SetuNative) {
     SR = function NativeSR() { this.lang = 'en-US'; this.onresult = this.onerror = this.onend = null; };
@@ -266,6 +271,7 @@
     socket.on('typing', onTyping);
     socket.on('ended', () => showEnd(t('linkExpired'), false));
     socket.on('settings', onSettings);
+    socket.on('stat', (d) => { if (d && d.id) statOf[d.id] = Object.assign({}, d.stat, { t: Date.now() }); });
     socket.on('lobby', (l) => { lobby = l || []; renderPeople(); renderKnocks(); });
     socket.on('knock', (k) => { if (isHost()) { beep(740); setTimeout(() => beep(990), 180); } });
     socket.on('disconnect', () => { for (const id of [...peers.keys()]) closePeer(id); if (me && !kickedOut) toast(t('connecting'), 3000); });
@@ -369,6 +375,7 @@
     $('#rejoin').classList.toggle('hidden', !canRejoin);
     $('#ended').classList.remove('hidden');
   }
+  if (!window.SetuNative && localStorage.getItem('setu_host') !== '1') { const hb = document.querySelector('#ended a[href="index.html"]'); if (hb) hb.style.display = 'none'; }
   $('#waitCancel').onclick = () => { if (socket) socket.disconnect(); location.href = 'index.html'; };
 
   // ---------- অংশগ্রহণকারী ----------
@@ -407,7 +414,7 @@
     $('#room').classList.remove('chatmode');
     ensureTile('me');
     tiles.get('me').video.srcObject = new MediaStream(outVideo() ? [outVideo()] : []);
-    sendUpdate({ mode: 'call', mic: !!(micTrack && prefMic), cam: !!(camTrack && prefCam), screen: false });
+    sendUpdate({ mode: 'call', mic: !!(micTrack && prefMic), cam: !!(camTrack && prefCam), screen: false, ear: NATIVE_EAR });
     if (me) Object.assign(me, { mode: 'call', mic: !!(micTrack && prefMic), cam: !!(camTrack && prefCam) });
     for (const p of parts.values()) if (p.mode === 'call') makeOffer(p.id);
     watchLevel('me', localStream);
@@ -564,7 +571,7 @@
     return ~(sgn | (ex << 4) | ((x >> (ex + 3)) & 15)) & 255;
   }
   function relayCheck() {
-    const need = relayOut.size > 0 && inCall && micTrack;
+    const need = (relayOut.size > 0 || earPeers()) && inCall && micTrack;
     if (need && !relaySend) {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
       if (actx.state === 'suspended') actx.resume();
@@ -593,6 +600,7 @@
   }
   function onRelayAudio(from, m) {
     relayRx[from] = (relayRx[from] || 0) + 1;
+    if (NATIVE_EAR) { earPlay(from, m); return; }
     const r = relayIn.get(from); if (!r || !m || !m.d) return;
     const bin = atob(m.d), n = bin.length;
     const buf = actx.createBuffer(1, n, 8000), ch = buf.getChannelData(0);
@@ -603,6 +611,34 @@
     if (r.next < now || r.next - now > 1.0) r.next = now + 0.12; // ছোট জিটার-বাফার
     src.start(r.next); r.next += buf.duration;
   }
+  // ---------- আসল কণ্ঠ: নতুন অ্যাপের "কান" ----------
+  // যার ফোনে এই কান আছে (ear), বাকিরা সবাই তার জন্য নিজের কণ্ঠ ছোট টুকরোয় পাঠায় (কথা বললেই)
+  const earPeers = () => [...parts.values()].some((p) => p.ear && p.mode === 'call');
+  const earSubs = new Set();
+  const earLast = {};
+  function earPlay(from, m) {
+    const p = parts.get(from);
+    if (!p || !m || !m.d) return;
+    let lvl = 0;
+    try { const bin = atob(m.d); for (let i = 0; i < bin.length; i += 8) lvl = Math.max(lvl, Math.abs(MU.dec[bin.charCodeAt(i)])); } catch (e) {}
+    earLast[from] = { t: Date.now(), lvl };
+    try { NAT().pcm(from, m.d); } catch (e) {}
+  }
+  function earSync() {
+    if (!NATIVE_EAR || !socket) return;
+    if (!inCall) { earSubs.forEach((id) => { try { NAT().pcmStop(id); } catch (e) {} }); earSubs.clear(); return; }
+    socket.onAudio(onRelayAudio);
+    parts.forEach((p, id) => {
+      if (p.mode === 'call' && !earSubs.has(id)) { socket.audioSub(id); earSubs.add(id); }
+    });
+    [...earSubs].forEach((id) => {
+      const p = parts.get(id);
+      if (!p || p.mode !== 'call') { earSubs.delete(id); try { NAT().pcmStop(id); } catch (e) {} return; }
+      try { NAT().pcmVol(id, outMuted ? 0 : ducked.has(id) ? 0.05 : 1); } catch (e) {}
+      const tl = tiles.get(id); if (tl) tl.video.muted = true;
+    });
+  }
+  setInterval(() => { earSync(); relayCheck(); }, 1000);
   function enableRelay(id, notify) {
     const peer = peers.get(id); if (!peer || !inCall) return;
     relayOut.add(id);
@@ -738,7 +774,7 @@
     $('#grid').appendChild(el);
     const tl = { el, video: el.querySelector('video') };
     tiles.set(id, tl);
-    if (id !== 'me') tl.video.muted = WA_OUT || outMuted;
+    if (id !== 'me') tl.video.muted = ELMUTE || outMuted;
     updateTile(id);
     layout(); renderAlone();
     return tl;
@@ -820,7 +856,7 @@
       try { const l = new SetuAI.Listener(actx, st, fn); l.track = st.getAudioTracks()[0]; aiL.set(id, l); } catch (e) {}
     });
   }
-  window.__setuDbg = () => ({ rx: relayRx, tx: relaySeq, out: [...outN.keys()].map((id) => [id, outN.get(id).key === 'relay' ? 'relay' : 'rtc', +outLevel(id).toFixed(3)]), actx: actx && actx.state, ai: [...aiL.keys()], roomSet, inCall, host: isHost(), mic: !!micTrack, relay: [...relayIn.keys()] });
+  window.__setuDbg = () => ({ lv: Object.fromEntries([...levels.keys()].map((id) => [id, +lvl(id).toFixed(3)])), st: Object.keys(statOf).length, sr: !!rec, rx: relayRx, tx: relaySeq, out: [...outN.keys()].map((id) => [id, outN.get(id).key === 'relay' ? 'relay' : 'rtc', +outLevel(id).toFixed(3)]), actx: actx && actx.state, ai: [...aiL.keys()], roomSet, inCall, host: isHost(), mic: !!micTrack, relay: [...relayIn.keys()] });
   let uttSeq = 0;
   function uploadUtt(b64, forId) {
     if (!socket) return;
@@ -888,7 +924,8 @@
     levels.forEach((l, id) => {
       l.an.getByteTimeDomainData(l.buf);
       let s = 0; for (let i = 0; i < l.buf.length; i++) { const v = (l.buf[i] - 128) / 128; s += v * v; }
-      const on = Math.sqrt(s / l.buf.length) > 0.04;
+      const e = earLast[id];
+      const on = Math.sqrt(s / l.buf.length) > 0.04 || !!(e && Date.now() - e.t < 450 && e.lvl > 0.02);
       const tl = tiles.get(id); if (tl) tl.el.classList.toggle('speaking', on);
     });
   }, 180);
@@ -1036,7 +1073,7 @@
         const txt = r[0].transcript.trim();
         if (!txt) continue;
         if (r.isFinal) {
-          socket.emit('speech', { text: txt, final: true, seg: String(seg) });
+          socket.emit('speech', { text: txt, final: true, seg: String(seg), nv: ANDROID_WEB ? 1 : 0 });
           showCap('me', myName + ' (' + t('you') + ')', txt, null, 'me|' + seg, true);
           seg++;
         } else interim += txt + ' ';
@@ -1057,11 +1094,12 @@
     };
     try { rec.start(); } catch (e) { rec = null; }
   }
-  // আমার ভাষার কেউ কলে থাকলে → ফোনের কথা-শোনা চালাব না (তাহলে মাইক দখল হয়ে আসল কণ্ঠ যাবে না)
+  // অন্য ভাষার কেউ কলে থাকলে তবেই ফোনের কথা-শোনা চালু (অনুবাদ লাগবে)।
+  // তখন মাইক দখল হয় — তাই একই ভাষার লোকেরা আমার কথা কণ্ঠে (লেখা থেকে) শুনবে (nv)।
+  // সবাই এক ভাষার হলে চালু হয় না — আসল কণ্ঠই যায়।
   function srAllowed() {
     const others = [...parts.values()].filter((p) => p.mode === 'call');
-    if (!others.length) return false;
-    return !others.some((p) => sameLang(p.lang, myLang));
+    return others.some((p) => !sameLang(p.lang, myLang));
   }
   setInterval(() => {
     if (!ANDROID_WEB || !inCall || roomSet.aiStt || !micTrack || !micTrack.enabled || dictating) return;
@@ -1089,7 +1127,8 @@
     if (d.final) { recentHeard.push(d.text, d.original); while (recentHeard.length > 16) recentHeard.shift(); }
     if (inCall) {
       if (set.captions) showCap(d.from, d.name, d.text, d.same ? null : d.original, d.from + '|' + d.seg, d.final);
-      if (d.final && !d.same && !set.original) speak(d);
+      // একই ভাষা হলেও: ওর আসল কণ্ঠ আসতে পারছে না (ওর ফোনের মাইক কথা-লেখায় ব্যস্ত) → কণ্ঠে বলে দেওয়া
+      if (d.final && (!d.same || d.nv) && !set.original) speak(d);
     } else if (d.final) addMsg({ id: 'v' + d.from + d.seg, from: d.from, name: d.name, text: d.text, original: d.original, srcLang: d.srcLang, time: Date.now(), voice: true });
   }
 
@@ -1117,8 +1156,8 @@
   let speaking = false, curAudio = null;
   // স্পিকার বাটন: শুধু আমার ফোনে সবার শব্দ বন্ধ/চালু — অন্যদের উপর কোনো প্রভাব নেই
   function applyOut() {
-    tiles.forEach((tl, id) => { if (id !== 'me') tl.video.muted = WA_OUT || outMuted; });
-    syncOut();
+    tiles.forEach((tl, id) => { if (id !== 'me') tl.video.muted = ELMUTE || outMuted; });
+    syncOut(); earSync();
     if (outMuted) { queue.length = 0; if (curAudio) try { curAudio.pause(); } catch (e) {} try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} }
     renderSpk();
   }
@@ -1152,9 +1191,9 @@
     const tl = tiles.get(from);
     if (!tl) return;
     tl.video.volume = on ? 0.05 : 1;
-    tl.video.muted = from === 'me' || WA_OUT || outMuted;
+    tl.video.muted = from === 'me' || ELMUTE || outMuted;
     if (on) ducked.add(from); else ducked.delete(from);
-    syncOut();
+    syncOut(); earSync();
     tl.el.classList.toggle('tts', on);
   }
   let ttsSeq = 0;
@@ -1626,12 +1665,33 @@
       const st = !peer ? ['wait', t('dgWait')] : relayIn.has(id) ? ['ok', t('dgRelay')] : peer.pc.connectionState === 'connected' ? ['ok', t('dgDirect')] : ['wait', t('dgWait')];
       const same = langInfo(p.lang).code.split('-')[0] === langInfo(myLang).code.split('-')[0];
       h += `<div class="dg-row"><b>${esc(p.name)}</b><span>${esc(langInfo(p.lang).name)} · ${esc(same ? t('dgOriginal') : t('dgTranslated'))}</span>`
-        + `<span class="st ${st[0]}">${esc(st[1])}</span>${bar(p.mic ? lvl(id) : 0)}${p.mic ? '' : '<small>' + esc(t('dgTheirMicOff')) + '</small>'}</div>`;
+        + `<span class="st ${st[0]}">${esc(st[1])}</span>${bar(p.mic ? lvl(id) : 0)}${p.mic ? '' : '<small>' + esc(t('dgTheirMicOff')) + '</small>'}`;
+      if (NATIVE_EAR) { const e = earLast[id]; h += `<small>${esc(t('dgRx'))}: ${relayRx[id] || 0}${e ? ' · ' + Math.round((Date.now() - e.t) / 1000) + 's' : ''}</small>`; }
+      const so = statOf[id];
+      if (isHost() && so && Date.now() - so.t < 15000) {
+        h += `<small>${esc(t('dgTheir'))} (${esc(so.d || '')}): ${esc(t('dgEngine'))} ${so.a === 'running' ? '✓' : '✗ ' + esc(so.a)} · ${esc(t('dgMicSound'))} ${!so.m ? '—' : so.l > 0.002 ? '✓' : '✗'} · ${esc(t('dgSent'))} ${so.tx}${so.sr ? ' · SR' : ''}</small>`;
+      }
+      h += '</div>';
     });
     $('#diagList').innerHTML = h;
     $('#diagAi').textContent = t('dgAi') + ': ' + aiMode + (outActual ? '  ·  ' + t('outTitle') + ': ' + t('out_' + (outActual === 'wired' ? 'wired' : outActual)) : '');
   }
   setInterval(renderDiag, 400);
+  // প্রত্যেকের ফোনের অবস্থা হোস্টের কাছে যায় — হোস্টের একটা স্ক্রিনশটেই সবার সমস্যা দেখা যায়
+  const statOf = {};
+  function micPeak() {
+    const l = levels.get('me'); if (!l) return 0;
+    const b = new Float32Array(l.an.fftSize); l.an.getFloatTimeDomainData(b);
+    let m = 0; for (const x of b) m = Math.max(m, Math.abs(x)); return m;
+  }
+  let statMax = 0;
+  setInterval(() => { if (inCall && prefMic) statMax = Math.max(statMax, micPeak()); }, 250);
+  setInterval(() => {
+    if (!socket || !inCall || isHost()) return;
+    const dev = window.SetuNative ? 'app' : /Android/i.test(navigator.userAgent) ? 'android' : /iPhone|iPad/i.test(navigator.userAgent) ? 'ios' : 'pc';
+    sendUpdate({ stat: { a: actx ? actx.state : '-', m: prefMic ? 1 : 0, l: Math.round(statMax * 1000) / 1000, sr: rec ? 1 : 0, tx: relaySeq, up: uttSeq, d: dev } });
+    statMax = 0;
+  }, 4000);
   function openDiag() { diagOpen = true; $('#diagModal').classList.remove('hidden'); $('#diagOut').textContent = ''; renderDiag(); }
   $('#diagClose').onclick = () => { diagOpen = false; $('#diagModal').classList.add('hidden'); };
   $('#diagTr').onclick = async () => {

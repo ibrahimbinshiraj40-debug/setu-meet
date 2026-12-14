@@ -100,6 +100,9 @@
   const rnd = (n) => Array.from({ length: n }, () => 'abcdefghijkmnopqrstuvwxyz'[Math.floor(Math.random() * 25)]).join('');
   let link = '', id = '', ending = Promise.resolve();
 
+  // মিটিং লিংক বানানো শুধু হোস্টের অ্যাপে — লিংকে আসা অতিথিরা এই অপশন/সেটিং দেখবে না
+  const HOST_DEVICE = !!window.SetuNative || localStorage.getItem('setu_host') === '1';
+  if (!HOST_DEVICE) { $('#newBtn').style.display = 'none'; $('#setBtn').style.display = 'none'; }
   $('#newBtn').onclick = () => {
     id = rnd(3) + '-' + rnd(4) + '-' + rnd(3);
     // নতুন লিংক বানালে আগের সব লিংকের মেয়াদ শেষ
